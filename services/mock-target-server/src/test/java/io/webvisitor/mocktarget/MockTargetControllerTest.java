@@ -1,6 +1,8 @@
 package io.webvisitor.mocktarget;
 
-import io.webvisitor.mocktarget.state.FaultState;
+import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -8,19 +10,18 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
-
-import static org.hamcrest.Matchers.containsString;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import io.webvisitor.mocktarget.state.FaultState;
 
 @SpringBootTest
+
 class MockTargetControllerTest {
 
     @Autowired
@@ -46,8 +47,8 @@ class MockTargetControllerTest {
                 .andExpect(content().string(containsString("data-event-id=\"evt-101\"")));
 
         mockMvc.perform(post("/admin/fault")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"layoutVersion\":\"v2\"}"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"layoutVersion\":\"v2\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.layoutVersion").value("v2"));
 
@@ -87,8 +88,8 @@ class MockTargetControllerTest {
                 .andExpect(jsonPath("$.sector").value("VIP"));
 
         mockMvc.perform(post("/admin/fault")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"vipAvailable\":false}"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"vipAvailable\":false}"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(get("/api/events/evt-101/vip-reserve-check"))
@@ -103,8 +104,8 @@ class MockTargetControllerTest {
         assertEquals(first.getResponse().getContentAsString(), second.getResponse().getContentAsString());
 
         mockMvc.perform(post("/admin/fault")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"incrementNewsRevision\":true}"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"incrementNewsRevision\":true}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.newsRevision").value(2));
 
@@ -117,16 +118,16 @@ class MockTargetControllerTest {
     @Test
     void faultInjectionSupportsScopedHttpStatusCaptchaAndReset() throws Exception {
         mockMvc.perform(post("/admin/fault")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"injectStatus\":429,\"faultPathPrefix\":\"/api/\"}"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"injectStatus\":429,\"faultPathPrefix\":\"/api/\"}"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(get("/events")).andExpect(status().isOk());
         mockMvc.perform(get("/api/events/evt-101/seats")).andExpect(status().isTooManyRequests());
 
         mockMvc.perform(post("/admin/fault")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"clearInjectStatus\":true,\"clearFaultPathPrefix\":true,\"captchaEnabled\":true}"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"clearInjectStatus\":true,\"clearFaultPathPrefix\":true,\"captchaEnabled\":true}"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(get("/events"))
@@ -146,20 +147,20 @@ class MockTargetControllerTest {
     @Test
     void faultInjectionSupports503DelayAndRejectsInvalidPayloads() throws Exception {
         mockMvc.perform(post("/admin/fault")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"layoutVersion\":\"v99\"}"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"layoutVersion\":\"v99\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").exists());
 
         mockMvc.perform(post("/admin/fault")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"injectStatus\":999}"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"injectStatus\":999}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").exists());
 
         mockMvc.perform(post("/admin/fault")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"injectStatus\":503,\"delayMs\":25}"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"injectStatus\":503,\"delayMs\":25}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.injectStatus").value(503))
                 .andExpect(jsonPath("$.delayMs").value(25));

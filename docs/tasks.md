@@ -36,12 +36,12 @@
 ---
 
 ## Фаза 3: `control-plane-service`
-- [ ] **3.1.** Настроить PostgreSQL + Flyway миграции (`V1__init_schema.sql`: `targets`, `endpoint_graphs`, `strategies`, `outbox_events` + Partial Unique Indexes + GIN-индексы)
-- [ ] **3.2.** Реализовать `Policy Validator` (отсечение несовместимых опций из [architecture.md](architecture.md))
-- [ ] **3.3.** Реализовать `Target Registry`, `Graph Registry` и `Strategy Manager` (транзакционное переключение `ACTIVE` версии + запись в `outbox_events`)
-- [ ] **3.4.** Реализовать `Outbox Publisher` (фоновый поллер на Virtual Threads -> Redpanda)
-- [ ] **3.5.** Реализовать внутренний REST API (`/internal/v1/targets`, `/graphs`, `/strategies`, выдача кода для `delivery_mode: reference`)
-- [ ] **3.6.** Покрыть unit/integration тестами (Testcontainers: PostgreSQL + Redpanda)
+- [x] **3.1.** Настроить PostgreSQL + Flyway миграции (`V1__init_schema.sql`: `targets`, `endpoint_graphs`, `strategies`, `outbox_events` + Partial Unique Indexes + GIN-индексы)
+- [x] **3.2.** Реализовать `Policy Validator` (отсечение несовместимых опций из [architecture.md](architecture.md))
+- [x] **3.3.** Реализовать `Target Registry`, `Graph Registry` и `Strategy Manager` (транзакционное переключение `ACTIVE` версии + запись в `outbox_events`)
+- [x] **3.4.** Реализовать `Outbox Publisher` (фоновый поллер на Virtual Threads -> Redpanda)
+- [x] **3.5.** Реализовать внутренний REST API (`/internal/v1/targets`, `/graphs`, `/strategies`, выдача кода для `delivery_mode: reference`)
+- [x] **3.6.** Покрыть unit/integration тестами (Testcontainers: PostgreSQL + Redpanda; `@Tag("integration")` выделен в `./gradlew :services:control-plane-service:integrationTest`)
 
 ---
 
