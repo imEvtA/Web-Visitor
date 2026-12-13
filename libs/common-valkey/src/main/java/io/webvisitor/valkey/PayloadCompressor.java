@@ -92,7 +92,11 @@ public final class PayloadCompressor {
             throw new IllegalArgumentException("Invalid ZSTD payload: empty input");
         }
         try (ZstdInputStream zis = new ZstdInputStream(new ByteArrayInputStream(compressed))) {
-            return zis.readAllBytes();
+            byte[] data = zis.readNBytes(MAX_DECOMPRESSED_BYTES + 1);
+            if (data.length > MAX_DECOMPRESSED_BYTES) {
+                throw new IllegalArgumentException("ZSTD payload exceeds max decompressed size of " + MAX_DECOMPRESSED_BYTES + " bytes");
+            }
+            return data;
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed to decompress ZSTD payload", ex);
         }

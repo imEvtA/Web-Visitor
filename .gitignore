@@ -72,5 +72,5 @@ Desktop.ini
 *.swo
 
 # Agents
-.agent/
-.agent-docs/
+.agents/
+.agents-docs/

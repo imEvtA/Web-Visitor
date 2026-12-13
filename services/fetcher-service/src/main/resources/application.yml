@@ -7,11 +7,21 @@ spring:
   threads:
     virtual:
       enabled: true
+  data:
+    redis:
+      repositories:
+        enabled: false
   kafka:
     bootstrap-servers: ${REDPANDA_BOOTSTRAP_SERVERS:localhost:19092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
     consumer:
       group-id: fetcher-traversal-group
       auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 valkey:
   cache:
@@ -20,6 +30,19 @@ valkey:
   state:
     host: ${VALKEY_STATE_HOST:localhost}
     port: ${VALKEY_STATE_PORT:6379}
+
+fetcher:
+  scheduling:
+    enabled: ${FETCHER_SCHEDULING_ENABLED:true}
+  traversal:
+    poll-interval-ms: ${FETCHER_POLL_INTERVAL_MS:250}
+    default-run-timeout-ms: ${FETCHER_RUN_TIMEOUT_MS:15000}
+  cache:
+    page-ttl-seconds: ${FETCHER_PAGE_TTL_SECONDS:120}
+  dedup:
+    ttl-seconds: ${FETCHER_DEDUP_TTL_SECONDS:86400}
+  fsm:
+    ttl-seconds: ${FETCHER_FSM_TTL_SECONDS:3600}
 
 management:
   endpoints:

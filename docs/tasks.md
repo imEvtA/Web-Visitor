@@ -46,11 +46,11 @@
 ---
 
 ## Фаза 4: `fetcher-service`
-- [ ] **4.1.** Настроить два логических Valkey-клиента (`cacheValkey` и `stateValkey`) и консьюмер `visitor.graph-updates` для прогрева локального кэша графов
-- [ ] **4.2.** Реализовать `HTTP / Network Engine` (`java.net.http.HttpClient` + Virtual Threads + подстановка параметров из контекста)
-- [ ] **4.3.** Реализовать `Response Classifier`: классификация (`VALID` / `BLOCKED` / `TRANSIENT_ERROR`), опциональная атомарная дедупликация (Lua-скрипт в `stateValkey`), сжатие (`none`/`lz4`/`zstd`), Write-Once запись в `cacheValkey` (`SET ... NX EX`) и публикация в `visitor.new-pages` после `ACK`
-- [ ] **4.4.** Реализовать `Graph Traversal Service`: хранение цветов (`fsm:colors:*`), приоритетная очередь (`fsm:queue:*` через `ZSET` / `ZPOPMAX`), таймер-триггеры корневых узлов, таймаут-переходы и консьюмер `visitor.parsed-data`
-- [ ] **4.5.** Подключить Micrometer-метрики Fetcher и написать интеграционные тесты
+- [x] **4.1.** Настроить два логических Valkey-клиента (`cacheValkey` и `stateValkey`) и консьюмер `visitor.graph-updates` для прогрева локального кэша графов
+- [x] **4.2.** Реализовать `HTTP / Network Engine` (`java.net.http.HttpClient` + Virtual Threads + подстановка параметров из контекста)
+- [x] **4.3.** Реализовать `Response Classifier`: классификация (`VALID` / `BLOCKED` / `TRANSIENT_ERROR`), опциональная атомарная дедупликация (Lua-скрипт в `stateValkey`), сжатие (`none`/`lz4`/`zstd`), Write-Once запись в `cacheValkey` (`SET ... NX EX`) и публикация в `visitor.new-pages` после `ACK`
+- [x] **4.4.** Реализовать `Graph Traversal Service`: хранение цветов (`fsm:colors:*`), приоритетная очередь (`fsm:queue:*` через `ZSET` / `ZPOPMAX`), таймер-триггеры корневых узлов, таймаут-переходы и консьюмер `visitor.parsed-data`
+- [x] **4.5.** Подключить Micrometer-метрики Fetcher и написать интеграционные тесты (`@Tag("integration")` Valkey-тест выделен в `./gradlew :services:fetcher-service:integrationTest`)
 
 ---
 
