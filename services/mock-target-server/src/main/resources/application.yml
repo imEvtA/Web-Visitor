@@ -1,0 +1,15 @@
+server:
+  port: ${SERVER_PORT:8089}
+
+spring:
+  application:
+    name: mock-target-server
+  threads:
+    virtual:
+      enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

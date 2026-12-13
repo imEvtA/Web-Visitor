@@ -21,17 +21,17 @@
 ---
 
 ## Фаза 1: Каркас проекта и локальная инфраструктура
-- [ ] **1.1.** Инициализировать мультимодульный проект (Java 25 + Spring Boot + Gradle Kotlin DSL / Maven) согласно [repo-structure.md](repo-structure.md)
-- [ ] **1.2.** Настроить `deploy/docker-compose.yml`: Redpanda (+ Redpanda Console), PostgreSQL, Valkey, Prometheus, Grafana
-- [ ] **1.3.** Создать init-скрипт создания топиков Redpanda (`visitor.new-pages`, `visitor.parsed-data`, `visitor.exec`, `visitor.strategy-updates`, `visitor.graph-updates`, `visitor.dlq`) с корректными `cleanup.policy` и `retention`
-- [ ] **1.4.** Реализовать общий модуль `libs/common-contracts`: DTO событий Redpanda, заголовки (`trace_id`, `schema_version`), enum опций (`validation_mode`, `emit_mode`, `compression`, `delivery_mode`), утилиты сжатия (`none`/`lz4`/`zstd`)
+- [x] **1.1.** Инициализировать мультимодульный проект (Java 25 + Spring Boot + Gradle Kotlin DSL / Maven) согласно [repo-structure.md](repo-structure.md)
+- [x] **1.2.** Настроить `deploy/docker-compose.yml`: Redpanda (+ Redpanda Console), PostgreSQL, Valkey, Prometheus, Grafana
+- [x] **1.3.** Создать init-скрипт создания топиков Redpanda (`visitor.new-pages`, `visitor.parsed-data`, `visitor.exec`, `visitor.strategy-updates`, `visitor.graph-updates`, `visitor.dlq`) с корректными `cleanup.policy` и `retention`
+- [x] **1.4.** Реализовать общий модуль `libs/common-contracts`: DTO событий Redpanda, заголовки (`trace_id`, `schema_version`), enum опций (`validation_mode`, `emit_mode`, `compression`, `delivery_mode`), утилиты сжатия (`none`/`lz4`/`zstd`)
 
 ---
 
 ## Фаза 2: Тестовый стенд (`mock-target-server`)
-- [ ] **2.1.** Реализовать `services/mock-target-server` с эндпоинтами `/events` (HTML), `/api/events/{id}/seats` (JSON + пагинация), `/api/events/{id}/vip-reserve-check` (JSON), `/news` (HTML)
-- [ ] **2.2.** Добавить управляющий эндпоинт `POST /admin/fault` (смена вёрстки `v1`/`v2`, инъекция `503`/`429`, задержек и заглушки-капчи)
-- [ ] **2.3.** Добавить `mock-target-server` в `docker-compose.yml` и проверить ручными запросами
+- [x] **2.1.** Реализовать `services/mock-target-server` с эндпоинтами `/events` (HTML), `/api/events/{id}/seats` (JSON + пагинация), `/api/events/{id}/vip-reserve-check` (JSON), `/news` (HTML)
+- [x] **2.2.** Добавить управляющий эндпоинт `POST /admin/fault` (смена вёрстки `v1`/`v2`, инъекция `503`/`429`, задержек и заглушки-капчи)
+- [x] **2.3.** Добавить `mock-target-server` в `docker-compose.yml` и проверить ручными запросами
 
 ---
 

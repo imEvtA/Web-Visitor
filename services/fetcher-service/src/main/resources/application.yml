@@ -1,0 +1,31 @@
+server:
+  port: ${SERVER_PORT:8082}
+
+spring:
+  application:
+    name: fetcher-service
+  threads:
+    virtual:
+      enabled: true
+  kafka:
+    bootstrap-servers: ${REDPANDA_BOOTSTRAP_SERVERS:localhost:19092}
+    consumer:
+      group-id: fetcher-traversal-group
+      auto-offset-reset: earliest
+
+valkey:
+  cache:
+    host: ${VALKEY_CACHE_HOST:localhost}
+    port: ${VALKEY_CACHE_PORT:6379}
+  state:
+    host: ${VALKEY_STATE_HOST:localhost}
+    port: ${VALKEY_STATE_PORT:6379}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}

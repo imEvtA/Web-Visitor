@@ -70,3 +70,7 @@ Desktop.ini
 *~
 *.swp
 *.swo
+
+# Agents
+.agent/
+.agent-docs/

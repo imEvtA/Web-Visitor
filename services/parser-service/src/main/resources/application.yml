@@ -1,0 +1,31 @@
+server:
+  port: ${SERVER_PORT:8083}
+
+spring:
+  application:
+    name: parser-service
+  threads:
+    virtual:
+      enabled: true
+  kafka:
+    bootstrap-servers: ${REDPANDA_BOOTSTRAP_SERVERS:localhost:19092}
+    consumer:
+      group-id: parser-workers-group
+      auto-offset-reset: earliest
+
+valkey:
+  cache:
+    host: ${VALKEY_CACHE_HOST:localhost}
+    port: ${VALKEY_CACHE_PORT:6379}
+
+control-plane:
+  base-url: ${CONTROL_PLANE_URL:http://localhost:8081}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}

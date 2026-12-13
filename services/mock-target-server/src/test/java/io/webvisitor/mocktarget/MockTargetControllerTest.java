@@ -1,0 +1,170 @@
+package io.webvisitor.mocktarget;
+
+import io.webvisitor.mocktarget.state.FaultState;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+class MockTargetControllerTest {
+
+    @Autowired
+    private WebApplicationContext context;
+
+    @Autowired
+    private FaultState faultState;
+
+    private MockMvc mockMvc;
+
+    @BeforeEach
+    void setUp() {
+        faultState.reset();
+        this.mockMvc = MockMvcBuilders.webAppContextSetup(context).build();
+    }
+
+    @Test
+    void eventsSwitchesBetweenV1AndV2Layouts() throws Exception {
+        mockMvc.perform(get("/events"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                .andExpect(content().string(containsString("class=\"events-list\"")))
+                .andExpect(content().string(containsString("data-event-id=\"evt-101\"")));
+
+        mockMvc.perform(post("/admin/fault")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"layoutVersion\":\"v2\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.layoutVersion").value("v2"));
+
+        mockMvc.perform(get("/events"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("id=\"catalog-v2\"")))
+                .andExpect(content().string(containsString("class=\"show-item\"")));
+    }
+
+    @Test
+    void seatsSupportsPaginationAndRejectsUnknownIdsOrCursors() throws Exception {
+        mockMvc.perform(get("/api/events/evt-101/seats"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.has_next_page").value(true))
+                .andExpect(jsonPath("$.next_cursor").value("page-2"))
+                .andExpect(jsonPath("$.seats[0].available").value(5));
+
+        mockMvc.perform(get("/api/events/evt-101/seats").param("cursor", "page-2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(2))
+                .andExpect(jsonPath("$.has_next_page").value(false))
+                .andExpect(jsonPath("$.next_cursor").value(""));
+
+        mockMvc.perform(get("/api/events/evt-101/seats").param("cursor", "bad"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/events/evt-999/seats"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void vipCheckReflectsFaultStateToggle() throws Exception {
+        mockMvc.perform(get("/api/events/evt-101/vip-reserve-check"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.vip_available").value(true))
+                .andExpect(jsonPath("$.sector").value("VIP"));
+
+        mockMvc.perform(post("/admin/fault")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"vipAvailable\":false}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/events/evt-101/vip-reserve-check"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.vip_available").value(false));
+    }
+
+    @Test
+    void newsIsDeterministicUntilRevisionIncrements() throws Exception {
+        MvcResult first = mockMvc.perform(get("/news")).andExpect(status().isOk()).andReturn();
+        MvcResult second = mockMvc.perform(get("/news")).andExpect(status().isOk()).andReturn();
+        assertEquals(first.getResponse().getContentAsString(), second.getResponse().getContentAsString());
+
+        mockMvc.perform(post("/admin/fault")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"incrementNewsRevision\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.newsRevision").value(2));
+
+        MvcResult updated = mockMvc.perform(get("/news")).andExpect(status().isOk()).andReturn();
+        String updatedHtml = updated.getResponse().getContentAsString();
+        assertNotEquals(first.getResponse().getContentAsString(), updatedHtml);
+        org.junit.jupiter.api.Assertions.assertTrue(updatedHtml.contains("news-rev-2"));
+    }
+
+    @Test
+    void faultInjectionSupportsScopedHttpStatusCaptchaAndReset() throws Exception {
+        mockMvc.perform(post("/admin/fault")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"injectStatus\":429,\"faultPathPrefix\":\"/api/\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/events")).andExpect(status().isOk());
+        mockMvc.perform(get("/api/events/evt-101/seats")).andExpect(status().isTooManyRequests());
+
+        mockMvc.perform(post("/admin/fault")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clearInjectStatus\":true,\"clearFaultPathPrefix\":true,\"captchaEnabled\":true}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/events"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("cf-challenge")));
+
+        mockMvc.perform(post("/admin/reset"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.captchaEnabled").value(false))
+                .andExpect(jsonPath("$.layoutVersion").value("v1"));
+
+        mockMvc.perform(get("/events"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("events-list")));
+    }
+
+    @Test
+    void faultInjectionSupports503DelayAndRejectsInvalidPayloads() throws Exception {
+        mockMvc.perform(post("/admin/fault")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"layoutVersion\":\"v99\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").exists());
+
+        mockMvc.perform(post("/admin/fault")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"injectStatus\":999}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").exists());
+
+        mockMvc.perform(post("/admin/fault")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"injectStatus\":503,\"delayMs\":25}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.injectStatus").value(503))
+                .andExpect(jsonPath("$.delayMs").value(25));
+
+        mockMvc.perform(get("/events"))
+                .andExpect(status().isServiceUnavailable());
+    }
+}

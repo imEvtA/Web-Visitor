@@ -1,0 +1,236 @@
+package io.webvisitor.mocktarget.api;
+
+import io.webvisitor.mocktarget.state.FaultState;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Deterministic mock target website simulating a ticket operator and a news feed.
+ */
+@RestController
+public class MockTargetController {
+
+    private static final Set<String> KNOWN_EVENTS = Set.of("evt-101", "evt-102");
+    private static final MediaType TEXT_HTML_UTF8 = MediaType.parseMediaType("text/html;charset=UTF-8");
+
+    private final FaultState faultState;
+
+    public MockTargetController(FaultState faultState) {
+        this.faultState = faultState;
+    }
+
+    @GetMapping(value = "/events", produces = "text/html;charset=UTF-8")
+    public ResponseEntity<?> getEvents() {
+        FaultState.Snapshot state = faultState.snapshot();
+        ResponseEntity<?> fault = applyFaultsIfNeeded("/events", state);
+        if (fault != null) {
+            return fault;
+        }
+        String html = "v2".equals(state.layoutVersion()) ? renderEventsV2() : renderEventsV1();
+        return ResponseEntity.ok().contentType(TEXT_HTML_UTF8).body(html);
+    }
+
+    @GetMapping(value = "/api/events/{id}/seats", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> getEventSeats(
+            @PathVariable("id") String eventId,
+            @RequestParam(value = "cursor", required = false) String cursor
+    ) {
+        FaultState.Snapshot state = faultState.snapshot();
+        String path = "/api/events/" + eventId + "/seats";
+        ResponseEntity<?> fault = applyFaultsIfNeeded(path, state);
+        if (fault != null) {
+            return fault;
+        }
+        if (!KNOWN_EVENTS.contains(eventId)) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (cursor == null || cursor.isBlank()) {
+            return ResponseEntity.ok(Map.of(
+                    "event_id", eventId,
+                    "page", 1,
+                    "has_next_page", true,
+                    "next_cursor", "page-2",
+                    "seats", List.of(
+                            Map.of("sector", "A1", "row", 1, "price", 8500, "available", state.seatsAvailable()),
+                            Map.of("sector", "A2", "row", 2, "price", 6500, "available", state.seatsAvailable())
+                    )
+            ));
+        }
+        if ("page-2".equals(cursor)) {
+            return ResponseEntity.ok(Map.of(
+                    "event_id", eventId,
+                    "page", 2,
+                    "has_next_page", false,
+                    "next_cursor", "",
+                    "seats", List.of(
+                            Map.of("sector", "B1", "row", 5, "price", 4500, "available", state.seatsAvailable()),
+                            Map.of("sector", "B2", "row", 6, "price", 3500, "available", state.seatsAvailable())
+                    )
+            ));
+        }
+        return ResponseEntity.badRequest().body(Map.of("error", "Unknown cursor: " + cursor));
+    }
+
+    @GetMapping(value = "/api/events/{id}/vip-reserve-check", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> checkVipReserve(@PathVariable("id") String eventId) {
+        FaultState.Snapshot state = faultState.snapshot();
+        String path = "/api/events/" + eventId + "/vip-reserve-check";
+        ResponseEntity<?> fault = applyFaultsIfNeeded(path, state);
+        if (fault != null) {
+            return fault;
+        }
+        if (!KNOWN_EVENTS.contains(eventId)) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(Map.of(
+                "event_id", eventId,
+                "sector", "VIP",
+                "price", 25000,
+                "vip_available", state.vipAvailable(),
+                "checked_at", Instant.now().toString()
+        ));
+    }
+
+    @GetMapping(value = "/news", produces = "text/html;charset=UTF-8")
+    public ResponseEntity<?> getNews() {
+        FaultState.Snapshot state = faultState.snapshot();
+        ResponseEntity<?> fault = applyFaultsIfNeeded("/news", state);
+        if (fault != null) {
+            return fault;
+        }
+        String html = "v2".equals(state.layoutVersion())
+                ? renderNewsV2(state.newsRevision())
+                : renderNewsV1(state.newsRevision());
+        return ResponseEntity.ok().contentType(TEXT_HTML_UTF8).body(html);
+    }
+
+    private ResponseEntity<?> applyFaultsIfNeeded(String path, FaultState.Snapshot state) {
+        if (!state.appliesToPath(path)) {
+            return null;
+        }
+        if (state.delayMs() > 0) {
+            try {
+                Thread.sleep(state.delayMs());
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .body("Interrupted during fault delay");
+            }
+        }
+        if (state.injectStatus() != null) {
+            return ResponseEntity.status(state.injectStatus())
+                    .body("Injected fault status: " + state.injectStatus());
+        }
+        if (state.captchaEnabled()) {
+            return ResponseEntity.ok()
+                    .contentType(TEXT_HTML_UTF8)
+                    .body("""
+                            <!DOCTYPE html>
+                            <html lang="en">
+                            <head><title>Just a moment...</title></head>
+                            <body>
+                              <div class="cf-challenge">Verify you are human</div>
+                            </body>
+                            </html>
+                            """);
+        }
+        return null;
+    }
+
+    private static String renderEventsV1() {
+        return """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head><title>Ticket Operator - Events</title></head>
+                <body>
+                  <ul class="events-list">
+                    <li class="event-card" data-event-id="evt-101">
+                      <span class="event-title">Neon Symphony Live</span>
+                      <a class="seats-link" href="/api/events/evt-101/seats">Seats</a>
+                      <a class="vip-link" href="/api/events/evt-101/vip-reserve-check">VIP</a>
+                    </li>
+                    <li class="event-card" data-event-id="evt-102">
+                      <span class="event-title">Midnight Jazz Festival</span>
+                      <a class="seats-link" href="/api/events/evt-102/seats">Seats</a>
+                      <a class="vip-link" href="/api/events/evt-102/vip-reserve-check">VIP</a>
+                    </li>
+                  </ul>
+                </body>
+                </html>
+                """;
+    }
+
+    private static String renderEventsV2() {
+        return """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head><title>Ticket Operator v2 - Catalog</title></head>
+                <body>
+                  <section id="catalog-v2">
+                    <article class="show-item" data-id="evt-101">
+                      <h2 class="show-name">Neon Symphony Live</h2>
+                      <span class="api-seats">/api/events/evt-101/seats</span>
+                      <span class="api-vip">/api/events/evt-101/vip-reserve-check</span>
+                    </article>
+                    <article class="show-item" data-id="evt-102">
+                      <h2 class="show-name">Midnight Jazz Festival</h2>
+                      <span class="api-seats">/api/events/evt-102/seats</span>
+                      <span class="api-vip">/api/events/evt-102/vip-reserve-check</span>
+                    </article>
+                  </section>
+                </body>
+                </html>
+                """;
+    }
+
+    private static String renderNewsV1(int revision) {
+        String breaking = revision > 1
+                ? "    <li class=\"news-item breaking\" data-news-id=\"news-rev-" + revision + "\">Breaking update revision " + revision + "</li>\n"
+                : "";
+        return """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head><title>Mock News Feed</title></head>
+                <body>
+                  <ul class="news-list">
+                    <li class="news-item" data-news-id="news-1">Tour dates announced for winter</li>
+                    <li class="news-item" data-news-id="news-2">Extra VIP boxes opened</li>
+                    <li class="news-item" data-news-id="news-3">Venue doors open at 19:00</li>
+                """ + breaking + """
+                  </ul>
+                </body>
+                </html>
+                """;
+    }
+
+    private static String renderNewsV2(int revision) {
+        String breaking = revision > 1
+                ? "    <article class=\"news-v2-card breaking\" data-id=\"news-rev-" + revision + "\">Breaking update revision " + revision + "</article>\n"
+                : "";
+        return """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head><title>Mock News Feed v2</title></head>
+                <body>
+                  <div id="news-v2">
+                    <article class="news-v2-card" data-id="news-1">Tour dates announced for winter</article>
+                    <article class="news-v2-card" data-id="news-2">Extra VIP boxes opened</article>
+                    <article class="news-v2-card" data-id="news-3">Venue doors open at 19:00</article>
+                """ + breaking + """
+                  </div>
+                </body>
+                </html>
+                """;
+    }
+}
