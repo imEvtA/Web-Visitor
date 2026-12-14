@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Component
 public class GraalJsScriptRunner implements ScriptRunnerPort {
 
+    private static final int MAX_SOURCE_CACHE_SIZE = 500;
     private static final HostAccess RESTRICTED_HOST_ACCESS = HostAccess.newBuilder(HostAccess.EXPLICIT)
             .allowMapAccess(true)
             .allowListAccess(true)
@@ -164,9 +165,20 @@ public class GraalJsScriptRunner implements ScriptRunnerPort {
     private Source compiledSource(ScriptExecutionRequest request) {
         String cacheKey = request.targetId() + ":" + request.nodeId()
                 + ":" + request.strategyVersion() + ":" + request.scriptBody().hashCode();
+        Source existing = sourceCache.get(cacheKey);
+        if (existing != null) {
+            return existing;
+        }
+        if (sourceCache.size() >= MAX_SOURCE_CACHE_SIZE) {
+            sourceCache.clear();
+        }
         return sourceCache.computeIfAbsent(cacheKey, ignored ->
                 Source.newBuilder("js", request.scriptBody(), request.nodeId() + ".js").buildLiteral()
         );
+    }
+
+    int cachedSourceCount() {
+        return sourceCache.size();
     }
 
     private static Map<String, Object> buildContextMap(ScriptExecutionRequest request) {

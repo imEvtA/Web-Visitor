@@ -136,6 +136,90 @@ services:
       retries: 10
       start_period: 15s
 
+  control-plane-service:
+    build:
+      context: ..
+      dockerfile: services/control-plane-service/Dockerfile
+    container_name: web-visitor-control-plane
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+    environment:
+      SERVER_PORT: 8081
+      POSTGRES_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-web_visitor}
+      POSTGRES_USER: ${POSTGRES_USER:-web_visitor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-web_visitor}
+      REDPANDA_BOOTSTRAP_SERVERS: redpanda:9092
+    ports:
+      - "${CONTROL_PLANE_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "3", "--spider", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  fetcher-service:
+    build:
+      context: ..
+      dockerfile: services/fetcher-service/Dockerfile
+    container_name: web-visitor-fetcher
+    depends_on:
+      valkey:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+    environment:
+      SERVER_PORT: 8082
+      REDPANDA_BOOTSTRAP_SERVERS: redpanda:9092
+      VALKEY_CACHE_HOST: valkey
+      VALKEY_CACHE_PORT: 6379
+      VALKEY_STATE_HOST: valkey
+      VALKEY_STATE_PORT: 6379
+    ports:
+      - "${FETCHER_PORT:-8082}:8082"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "3", "--spider", "http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  parser-service:
+    build:
+      context: ..
+      dockerfile: services/parser-service/Dockerfile
+    container_name: web-visitor-parser
+    depends_on:
+      valkey:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+      control-plane-service:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8083
+      REDPANDA_BOOTSTRAP_SERVERS: redpanda:9092
+      VALKEY_CACHE_HOST: valkey
+      VALKEY_CACHE_PORT: 6379
+      CONTROL_PLANE_URL: http://control-plane-service:8081
+    ports:
+      - "${PARSER_PORT:-8083}:8083"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "3", "--spider", "http://localhost:8083/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
 volumes:
   redpanda-data:
   postgres-data:

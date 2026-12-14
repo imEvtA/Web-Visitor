@@ -1,6 +1,7 @@
 package io.webvisitor.fetcher.classifier.application;
 
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import io.webvisitor.contracts.enums.CompressionType;
 import io.webvisitor.contracts.events.NewPageEvent;
 import io.webvisitor.fetcher.classifier.domain.EventPublisherPort;
@@ -65,7 +66,7 @@ class ResponseClassifierServiceTest {
         ValkeyCachePort cachePort = mock(ValkeyCachePort.class);
         ValkeyDedupPort dedupPort = mock(ValkeyDedupPort.class);
         EventPublisherPort publisherPort = mock(EventPublisherPort.class);
-        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        PrometheusMeterRegistry meterRegistry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
 
         ResponseClassifierService service = new ResponseClassifierService(
                 cachePort, dedupPort, publisherPort, meterRegistry, 120, 86400
@@ -111,5 +112,9 @@ class ResponseClassifierServiceTest {
                 "visitor_fetch_requests_total",
                 "target", "t1", "node", "news", "classification", "VALID"
         ).count());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                meterRegistry.scrape().contains("visitor_fetch_latency_seconds_bucket"),
+                "Expected Prometheus scrape output to contain visitor_fetch_latency_seconds_bucket"
+        );
     }
 }

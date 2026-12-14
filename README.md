@@ -15,9 +15,26 @@ Zero-cost self-healing adaptive web-visitor core built with Java 25, Spring Boot
 - [Task Tracker](docs/tasks.md)
 - [Future Extensions](docs/future-extensions.md)
 
-## Quick Start (Local Infrastructure)
+## Quick Start (Stage 1 Full Stack)
 
-```bash
-docker compose -f deploy/docker-compose.yml up -d
-./gradlew test
-```
+1. Build & run fast unit/WebMvc/security tests:
+   ```bash
+   ./gradlew clean test bootJar
+   ```
+
+2. Start all Stage 1 infrastructure and services (`Redpanda`, `PostgreSQL`, `Valkey`, `Prometheus`, `Grafana`, `control-plane-service`, `fetcher-service`, `parser-service`, `mock-target-server`):
+   ```bash
+   docker compose -f deploy/docker-compose.yml up -d --build
+   ```
+
+3. Run the automated 7-scenario Stage 1 acceptance suite:
+   ```bash
+   ./deploy/e2e/verify-stage1.sh
+   ```
+
+4. Dashboards & UIs:
+   - Grafana (`Web-Visitor Stage 1 Overview`): `http://localhost:3000` (default `admin` / `admin`)
+   - Prometheus: `http://localhost:9090`
+   - Redpanda Console: `http://localhost:8080`
+   - Control Plane Internal API: `http://localhost:8081/internal/v1`
+   - Mock Target Server: `http://localhost:8089`

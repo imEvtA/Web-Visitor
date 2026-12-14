@@ -83,6 +83,7 @@ public class ResponseClassifierService implements ResponseClassifierPort {
         Timer.builder("visitor_fetch_latency_seconds")
                 .tag("target", request.targetId())
                 .tag("node", request.nodeId())
+                .publishPercentileHistogram()
                 .register(meterRegistry)
                 .record(response.latencyMs(), TimeUnit.MILLISECONDS);
 

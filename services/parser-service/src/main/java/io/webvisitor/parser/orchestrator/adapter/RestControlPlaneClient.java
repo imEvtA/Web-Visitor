@@ -4,6 +4,7 @@ import io.webvisitor.contracts.enums.EmitMode;
 import io.webvisitor.contracts.enums.ValidationMode;
 import io.webvisitor.parser.orchestrator.domain.ControlPlaneClientPort;
 import io.webvisitor.parser.validator.domain.TargetPolicyConfig;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -114,5 +115,10 @@ public class RestControlPlaneClient implements ControlPlaneClientPort {
             outputSchema = objectMapper.convertValue(schemaNode, MAP_TYPE);
         }
         return new TargetPolicyConfig(targetId, policyId, validationMode, emitMode, outputSchema);
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        httpClient.close();
     }
 }

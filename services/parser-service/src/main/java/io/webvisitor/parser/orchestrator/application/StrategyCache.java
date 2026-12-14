@@ -1,15 +1,16 @@
 package io.webvisitor.parser.orchestrator.application;
 
-import io.webvisitor.contracts.enums.DeliveryMode;
-import io.webvisitor.contracts.enums.StrategyStatus;
-import io.webvisitor.contracts.events.StrategyUpdateEvent;
-import io.webvisitor.parser.orchestrator.domain.ControlPlaneClientPort;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
+import io.webvisitor.contracts.enums.DeliveryMode;
+import io.webvisitor.contracts.enums.StrategyStatus;
+import io.webvisitor.contracts.events.StrategyUpdateEvent;
+import io.webvisitor.parser.orchestrator.domain.ControlPlaneClientPort;
 
 @Component
 public class StrategyCache {
@@ -58,6 +59,7 @@ public class StrategyCache {
             String nodeId,
             int version,
             String scriptBody
-    ) {
+            ) {
+
     }
 }

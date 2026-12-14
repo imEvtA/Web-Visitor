@@ -138,4 +138,16 @@ class GraalJsScriptRunnerTest {
             assertTrue(result.success());
         }
     }
+
+    @Test
+    void boundsSourceCacheUnderStrategyChurn() {
+        for (int v = 1; v <= 550; v++) {
+            String script = "function parse(ctx) { return { payload: { v: " + v + " }, transition: {} }; }";
+            ScriptExecutionResult result = runner.execute(new ScriptExecutionRequest(
+                    "t-churn", "node", v, script, "{}", "application/json", "http://mock", 200
+            ));
+            assertTrue(result.success());
+        }
+        assertTrue(runner.cachedSourceCount() <= 500, "Source cache exceeded bound: " + runner.cachedSourceCount());
+    }
 }
