@@ -16,6 +16,12 @@ public interface ResponseClassifierPort {
     record ClassificationOutcome(
             ResponseClassification classification,
             boolean dispatchedToParser
-    ) {
+            ) {
+
     }
 }
+
+
+        
+        
+        

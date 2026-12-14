@@ -55,10 +55,10 @@
 ---
 
 ## Фаза 5: `parser-service`
-- [ ] **5.1.** Настроить `cacheValkey` (Read-Only), консьюмер `visitor.strategy-updates` (прогрев локального кэша стратегий + поддержка `inline` и `reference`) и консьюмер `visitor.new-pages` (с отправкой битых/протухших сообщений в `visitor.dlq`)
-- [ ] **5.2.** Реализовать `Isolated Script VM Runner` на **GraalJS**: общий `Engine`, кэш `Source`, изоляция `allowAllAccess(false)`, `ResourceLimits` (`statementLimit`), внешний таймаут (`cancelExecution`) и read-only `HtmlHelper` на базе `Jsoup`
-- [ ] **5.3.** Реализовать `Output Validator & Metrics Collector`: валидация по динамической JSON Schema (`output_schema`), режимы `validation_mode` (`async` / `sync`), режимы `emit_mode` (`single` / `split_array`), публикация в `visitor.parsed-data` и `visitor.exec`
-- [ ] **5.4.** Написать тесты безопасности `GraalJS` (бесконечный цикл, попытка доступа к Java-классам) и интеграционные тесты конвейера
+- [x] **5.1.** Настроить `cacheValkey` (Read-Only), консьюмер `visitor.strategy-updates` (прогрев локального кэша стратегий + поддержка `inline` и `reference`) и консьюмер `visitor.new-pages` (с отправкой битых/протухших сообщений в `visitor.dlq`)
+- [x] **5.2.** Реализовать `Isolated Script VM Runner` на **GraalJS**: общий `Engine`, кэш `Source`, изоляция `allowAllAccess(false)`, `ResourceLimits` (`statementLimit`), внешний таймаут (`cancelExecution`) и read-only `HtmlHelper` на базе `Jsoup`
+- [x] **5.3.** Реализовать `Output Validator & Metrics Collector`: валидация по динамической JSON Schema (`output_schema`), режимы `validation_mode` (`async` / `sync`), режимы `emit_mode` (`single` / `split_array`), публикация в `visitor.parsed-data` и `visitor.exec`
+- [x] **5.4.** Написать тесты безопасности `GraalJS` (бесконечный цикл, попытка доступа к Java-классам) и интеграционные тесты конвейера
 
 ---
 

@@ -1,5 +1,18 @@
 package io.webvisitor.fetcher.traversal.application;
 
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
 import io.webvisitor.contracts.enums.NodeColor;
 import io.webvisitor.contracts.enums.TargetStatus;
 import io.webvisitor.contracts.events.GraphUpdateEvent;
@@ -10,21 +23,10 @@ import io.webvisitor.fetcher.http.domain.FetchResponse;
 import io.webvisitor.fetcher.http.domain.HttpClientPort;
 import io.webvisitor.fetcher.traversal.domain.FsmStatePort;
 import io.webvisitor.fetcher.traversal.domain.GraphConfig;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Service;
-
-import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Orchestrates 3-color FSM graph traversal with priority queuing and timeout recovery.
+ * Orchestrates 3-color FSM graph traversal with priority queuing and timeout
+ * recovery.
  */
 @Service
 public class GraphTraversalService {
