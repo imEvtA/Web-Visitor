@@ -34,7 +34,7 @@ subprojects {
         options.compilerArgs.add("-parameters")
     }
 
-    tasks.withType<Test>().configureEach {
+    tasks.named<Test>("test") {
         useJUnitPlatform {
             excludeTags("integration")
         }

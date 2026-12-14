@@ -8,10 +8,11 @@ COPY services/parser-service ./services/parser-service
 
 RUN ./gradlew :services:parser-service:bootJar --no-daemon
 
-FROM eclipse-temurin:25-jre-alpine
+FROM eclipse-temurin:25-jre
 WORKDIR /app
 
-RUN addgroup -S app && adduser -S app -G app
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r app && useradd -r -g app app
 COPY --from=builder /workspace/services/parser-service/build/libs/app.jar app.jar
 RUN chown app:app app.jar
 

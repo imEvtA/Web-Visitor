@@ -8,10 +8,11 @@ COPY services/fetcher-service ./services/fetcher-service
 
 RUN ./gradlew :services:fetcher-service:bootJar --no-daemon
 
-FROM eclipse-temurin:25-jre-alpine
+FROM eclipse-temurin:25-jre
 WORKDIR /app
 
-RUN addgroup -S app && adduser -S app -G app
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r app && useradd -r -g app app
 COPY --from=builder /workspace/services/fetcher-service/build/libs/app.jar app.jar
 RUN chown app:app app.jar
 

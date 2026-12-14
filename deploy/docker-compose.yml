@@ -130,7 +130,7 @@ services:
     ports:
       - "${MOCK_TARGET_PORT:-8089}:8089"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-T", "3", "--spider", "http://localhost:8089/actuator/health"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8089/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -157,7 +157,7 @@ services:
     ports:
       - "${CONTROL_PLANE_PORT:-8081}:8081"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-T", "3", "--spider", "http://localhost:8081/actuator/health"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8081/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -185,7 +185,7 @@ services:
     ports:
       - "${FETCHER_PORT:-8082}:8082"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-T", "3", "--spider", "http://localhost:8082/actuator/health"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8082/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -214,7 +214,7 @@ services:
     ports:
       - "${PARSER_PORT:-8083}:8083"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-T", "3", "--spider", "http://localhost:8083/actuator/health"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8083/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 10
