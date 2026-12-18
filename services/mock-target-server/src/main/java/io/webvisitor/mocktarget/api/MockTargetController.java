@@ -114,6 +114,78 @@ public class MockTargetController {
         return ResponseEntity.ok().contentType(TEXT_HTML_UTF8).body(html);
     }
 
+    // ==================== Stage 1.5 Deterministic Endpoints ====================
+
+    @GetMapping(value = "/catalog", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<CatalogPageResponse> getCatalog(
+            @RequestParam(value = "page", defaultValue = "1") int page
+    ) {
+        if (page < 1 || page > 3) {
+            return ResponseEntity.badRequest().build();
+        }
+        int base = (page - 1) * 3;
+        List<CatalogItem> items = List.of(
+                new CatalogItem("item-" + (base + 1), "/items/" + (base + 1), 1500 + base * 100, "concert"),
+                new CatalogItem("item-" + (base + 2), "/items/" + (base + 2), 9500 + base * 100, "vip"),
+                new CatalogItem("item-" + (base + 3), "/static/banner.png", 0, "asset")
+        );
+        return ResponseEntity.ok(new CatalogPageResponse(page, page < 3, items));
+    }
+
+    @GetMapping(value = "/items/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ItemDetailResponse> getItem(@PathVariable("id") String id) {
+        return ResponseEntity.ok(new ItemDetailResponse(id, "product_detail", "Item " + id, 2500, true));
+    }
+
+    @GetMapping(value = "/redirect/external")
+    public ResponseEntity<Void> redirectExternal() {
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .header("Location", "https://external.invalid/trap")
+                .build();
+    }
+
+    @GetMapping(value = "/redirect/internal")
+    public ResponseEntity<Void> redirectInternal() {
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .header("Location", "/items/redirected-1")
+                .build();
+    }
+
+    @GetMapping(value = "/static/banner.png", produces = MediaType.IMAGE_PNG_VALUE)
+    public ResponseEntity<byte[]> getStaticBanner() {
+        return ResponseEntity.ok(new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
+    }
+
+    @GetMapping(value = "/large-blob", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    public ResponseEntity<byte[]> getLargeBlob() {
+        byte[] blob = new byte[128 * 1024];
+        return ResponseEntity.ok()
+                .contentLength(blob.length)
+                .body(blob);
+    }
+
+    @GetMapping(value = "/tree/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<TreeNodeResponse> getTreeNode(@PathVariable("id") String id) {
+        return switch (id) {
+            case "root" -> ResponseEntity.ok(new TreeNodeResponse("root", List.of("a", "b")));
+            case "a" -> ResponseEntity.ok(new TreeNodeResponse("a", List.of("a1", "a2")));
+            case "b" -> ResponseEntity.ok(new TreeNodeResponse("b", List.of("b1")));
+            default -> ResponseEntity.ok(new TreeNodeResponse(id, List.of()));
+        };
+    }
+
+    public record CatalogItem(String id, String href, int price, String category) {
+    }
+
+    public record CatalogPageResponse(int page, @JsonProperty("has_more") boolean hasMore, List<CatalogItem> items) {
+    }
+
+    public record ItemDetailResponse(String id, @JsonProperty("page_type") String pageType, String title, int price, boolean terminal) {
+    }
+
+    public record TreeNodeResponse(String id, List<String> children) {
+    }
+
     private ResponseEntity<?> applyFaultsIfNeeded(String path, FaultState.Snapshot state) {
         if (!state.appliesToPath(path)) {
             return null;

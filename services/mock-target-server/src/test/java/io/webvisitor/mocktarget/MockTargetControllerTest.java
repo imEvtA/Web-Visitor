@@ -230,4 +230,40 @@ class MockTargetControllerTest {
         mockMvc.perform(get("/events"))
                 .andExpect(status().isServiceUnavailable());
     }
+
+    @Test
+    void stage15EndpointsReturnDeterministicCatalogRedirectsStaticAndTreeResponses() throws Exception {
+        mockMvc.perform(get("/catalog").param("page", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.has_more").value(true))
+                .andExpect(jsonPath("$.items[0].id").value("item-1"));
+        mockMvc.perform(get("/catalog").param("page", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.has_more").value(false));
+        mockMvc.perform(get("/catalog").param("page", "9"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/items/42"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page_type").value("product_detail"))
+                .andExpect(jsonPath("$.terminal").value(true));
+        mockMvc.perform(get("/redirect/external"))
+                .andExpect(status().isFound())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Location", "https://external.invalid/trap"));
+        mockMvc.perform(get("/redirect/internal"))
+                .andExpect(status().isFound())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Location", "/items/redirected-1"));
+        mockMvc.perform(get("/static/banner.png"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.IMAGE_PNG));
+        mockMvc.perform(get("/large-blob"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_OCTET_STREAM));
+        mockMvc.perform(get("/tree/root"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.children[0]").value("a"))
+                .andExpect(jsonPath("$.children[1]").value("b"));
+    }
 }

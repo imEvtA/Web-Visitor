@@ -21,6 +21,16 @@ class ValkeyKeysTest {
         assertEquals("fsm:colors:ticket-concert-1:run-42", ValkeyKeys.fsmColorsKey("ticket-concert-1", "run-42"));
         assertEquals("fsm:queue:ticket-concert-1:run-42", ValkeyKeys.fsmQueueKey("ticket-concert-1", "run-42"));
         assertEquals("fsm:traces:ticket-concert-1:run-42", ValkeyKeys.fsmTracesKey("ticket-concert-1", "run-42"));
+        assertEquals("dedup:t1:n1:abc123", ValkeyKeys.dedupKey("t1", "n1", "abc123"));
+        assertEquals("fsm:shared:t1:r1", ValkeyKeys.fsmSharedKey("t1", "r1"));
+        assertEquals("fsm:tasks:t1:r1", ValkeyKeys.fsmTasksKey("t1", "r1"));
+        assertEquals("fsm:task_visit_keys:t1:r1", ValkeyKeys.fsmTaskVisitKeysKey("t1", "r1"));
+        assertEquals("fsm:visits:t1:r1", ValkeyKeys.fsmVisitsKey("t1", "r1"));
+        assertEquals("fsm:queue:t1:r1:n1", ValkeyKeys.fsmNodeQueueKey("t1", "r1", "n1"));
+        assertEquals("fsm:inflight:t1:r1", ValkeyKeys.fsmInflightKey("t1", "r1"));
+        assertEquals("fsm:inflight_nodes:t1:r1", ValkeyKeys.fsmInflightNodesKey("t1", "r1"));
+        assertEquals("fsm:visit_inflight:t1:r1", ValkeyKeys.fsmVisitInflightKey("t1", "r1"));
+        assertEquals("fsm:children:t1:r1:p1", ValkeyKeys.fsmChildrenKey("t1", "r1", "p1"));
     }
 
     @Test

@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
@@ -78,7 +79,19 @@ public class ResponseClassifierService implements ResponseClassifierPort {
             boolean dedupEnabled,
             CompressionType compressionType
     ) {
-        ResponseClassification classification = classify(response);
+        return classifyAndHandle(request, response, dedupEnabled, compressionType, null, Set.of());
+    }
+
+    @Override
+    public ClassificationOutcome classifyAndHandle(
+            FetchRequest request,
+            FetchResponse response,
+            boolean dedupEnabled,
+            CompressionType compressionType,
+            String requestHash,
+            Set<Integer> allowedHttpStatuses
+    ) {
+        ResponseClassification classification = classify(response, allowedHttpStatuses);
 
         Counter.builder("visitor_fetch_requests_total")
                 .tag("target", request.targetId())
@@ -101,7 +114,12 @@ public class ResponseClassifierService implements ResponseClassifierPort {
         byte[] rawBody = response.body() != null ? response.body() : new byte[0];
         String contentHash = sha256Hex(rawBody);
 
-        String dedupKey = dedupEnabled ? ValkeyKeys.dedupKey(request.targetId(), request.nodeId()) : null;
+        String dedupKey = null;
+        if (dedupEnabled) {
+            dedupKey = (requestHash != null && !requestHash.isBlank())
+                    ? ValkeyKeys.dedupKey(request.targetId(), request.nodeId(), requestHash)
+                    : ValkeyKeys.dedupKey(request.targetId(), request.nodeId());
+        }
         if (dedupEnabled && valkeyDedupPort.isDuplicate(dedupKey, contentHash)) {
             Counter.builder("visitor_dedup_skipped_total")
                     .tag("target", request.targetId())
@@ -152,10 +170,26 @@ public class ResponseClassifierService implements ResponseClassifierPort {
     }
 
     public static ResponseClassification classify(FetchResponse response) {
-        if (response.networkError() != null || response.statusCode() == 0 || response.statusCode() >= 500) {
+        return classify(response, Set.of());
+    }
+
+    public static ResponseClassification classify(FetchResponse response, Set<Integer> allowedHttpStatuses) {
+        if (response.networkError() != null || response.statusCode() == 0) {
             return ResponseClassification.TRANSIENT_ERROR;
         }
         int status = response.statusCode();
+        if (allowedHttpStatuses != null && !allowedHttpStatuses.isEmpty()) {
+            if (!allowedHttpStatuses.contains(status)) {
+                return ResponseClassification.TRANSIENT_ERROR;
+            }
+            if (isHtmlChallenge(response.contentType(), response.body())) {
+                return ResponseClassification.BLOCKED;
+            }
+            return ResponseClassification.VALID;
+        }
+        if (status >= 500) {
+            return ResponseClassification.TRANSIENT_ERROR;
+        }
         if (status == 403 || status == 429) {
             return ResponseClassification.BLOCKED;
         }
