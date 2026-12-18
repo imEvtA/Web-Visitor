@@ -11,6 +11,7 @@ Zero-cost self-healing adaptive web-visitor core built with Java 25, Spring Boot
 - [Tech Mapping](docs/tech-mapping.md)
 - [Stage 1 MVP Specification](docs/mvp.md)
 - [Stage 1 Services & Contracts](docs/stage1-services.md)
+- [Stage 1.5 Composable Traversal Engine](docs/stage1_5-traversal.md)
 - [Repository Structure](docs/repo-structure.md)
 - [Task Tracker](docs/tasks.md)
 - [Future Extensions](docs/future-extensions.md)

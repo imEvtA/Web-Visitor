@@ -66,3 +66,27 @@
 - [x] **6.1.** Настроить `Prometheus` scrape configs для всех 3 сервисов и базовый дашборд в `Grafana` (latency, RPS, ошибки VM, валидация, DLQ, память JVM)
 - [x] **6.2.** Подготовить полный стек `docker-compose.yml` и автоматизированный скрипт прогона **7 сценариев приёмки** (`deploy/e2e/verify-stage1.sh`) из [mvp.md](mvp.md) против `mock-target-server` *(готов к запуску на живом стеке без перехвата Docker-портов со стороны VPN)*
 - [x] **6.3.** Провести ревью метрик, утечек памяти (ограничение `sourceCache` в `GraalJS`, `@PreDestroy` закрытие `HttpClient`) и зафиксировать завершение Stage 1
+
+---
+
+# Stage 1.5 (Composable Traversal Engine) — План задач и статус
+
+Расширение движка обхода фетчера до гибридной модели: базовые примитивы + параллелизм `max_concurrency` + декларативные комбинаторы / Java Fluent SDK + кастомный навигатор в `GraalJS` ([stage1_5-traversal.md](stage1_5-traversal.md)).
+
+## Фаза 7: Проектирование примитивов и Java Fluent SDK
+- [/] **7.1.** Финализировать состав базовых примитивов, комбинаторов (`NEXT`, `FAN_OUT`, `PAGINATE`, `SEQUENCE`, `SWITCH`), компараторов `VisitGuard` (`OriginScopeGuard`, `EndpointAddressGuard`, `PageCharacteristicsGuard`, `customJs`), правил конечных вершин `TerminalRule`, обрезки графа `GraphPruning` и API `tools.*` для `GraalJS` ([stage1_5-traversal.md](stage1_5-traversal.md))
+- [ ] **7.2.** Расширить контракты графа, `GraphDefinitionValidator` и `Policy Validator` (`frontier_mode`, `visited_policy`, `max_concurrency`, `TraversalBounds`, `VisitGuard`, `TerminalRule`, правила совместимости из раздела 7 [stage1_5-traversal.md](stage1_5-traversal.md)) с сохранением 100% обратной совместимости со Stage 1
+- [ ] **7.3.** Реализовать типобезопасный Java Fluent Builder (`TraversalGraph`), единый DSL предикатов `Condition`, модели `VisitGuards` / `TerminalRules` / `TraversalCommand` в `libs/` + unit-тесты сериализации и валидации
+
+---
+
+## Фаза 8: Ядро примитивов и `max_concurrency` в `fetcher-service`
+- [ ] **8.1.** Перевести `FsmStatePort` / `ValkeyFsmStateAdapter` на токены-стекфреймы `TraversalTask` (`frame_context` + `shared_context`, корреляция по `trace_id = task_id` с fallback на `node_id`), режимы очереди `PRIORITY` / `BFS` / `DFS`, раскраску `PER_NODE` / `PER_REQUEST` (с каноникализацией URL) и операции `PRUNE_FRONTIER`
+- [ ] **8.2.** Реализовать конвейер охранных фильтров (`VisitGuard` pre-fetch / on-redirect / response-head, `TerminalRule`, `pruneWhen`), нативные комбинаторы (`NEXT`, `FAN_OUT`, `PAGINATE`, `SEQUENCE`, `SWITCH`) и предохранители `TraversalBounds`
+- [ ] **8.3.** Перевести диспетчер `GraphTraversalService` на параллельное выполнение слотов до `max_concurrency` (глобально и per-node) на Virtual Threads без блокировок на сетевом I/O + гарантировать отправку `ParsedDataEvent` из `parser-service` при пустом `transition`
+
+---
+
+## Фаза 9: Скриптовый навигатор `GraalJS` и сквозная проверка Stage 1.5
+- [ ] **9.1.** Реализовать изолированный `GraalJsNavigatorRunner` (`navigate(ctx, tools) -> List<TraversalCommand>` и `CUSTOM_JS` компараторы `VisitGuard` / `TerminalRule`) с лимитами statement/timeout и кэшем `Source`
+- [ ] **9.2.** Расширить `mock-target-server` и интеграционные/E2E-тесты сценариями параллельного `fanOut` (`max_concurrency > 1`), `BFS`/`DFS`, изоляции стекфреймов, фильтрации внешних доменов/редиректов (`OriginScopeGuard`), `TerminalRule`, обрезки графа и кастомного `GraalJS`-навигатора (плюс регрессия всех 7 сценариев Stage 1)
