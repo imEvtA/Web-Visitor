@@ -338,4 +338,53 @@ class GraalJsScriptRunnerTest {
         assertTrue(smallBigInt.success(), smallBigInt.errorMessage());
         assertEquals(BigInteger.TWO.pow(100), smallBigInt.payload());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void parsesTenCardQuotesHtmlWithCachedSelectorsAndStillBlocksForbiddenSelectors() {
+        StringBuilder htmlBuilder = new StringBuilder("<html><body>");
+        for (int i = 0; i < 10; i++) {
+            String slug = i == 0 ? "Albert-Einstein" : "Author-" + i;
+            htmlBuilder.append("<div class=\"quote\">")
+                    .append("<span class=\"text\">\u201cQuote ").append(i).append("\u201d</span>")
+                    .append("<span>by <small class=\"author\">Author Name ").append(i).append("</small>")
+                    .append("<a href=\"/author/").append(slug).append("\">(about)</a></span>")
+                    .append("<div class=\"tags\"><a class=\"tag\">tag-a</a><a class=\"tag\">tag-b</a></div>")
+                    .append("</div>");
+        }
+        htmlBuilder.append("</body></html>");
+
+        String script = "function parse(ctx) { var cards = ctx.html.select(\"div.quote\"); var out = []; "
+                + "var firstSlug = \"\"; for (var i = 0; i < cards.length; i++) { "
+                + "var textEl = cards[i].selectFirst(\"span.text\"); "
+                + "var authorEl = cards[i].selectFirst(\"small.author\"); "
+                + "var linkEl = cards[i].selectFirst(\"a[href^=/author/]\"); "
+                + "var tagsEls = cards[i].select(\"div.tags a.tag\"); "
+                + "var tags = []; for (var j = 0; j < tagsEls.length; j++) { tags.push(tagsEls[j].text()); } "
+                + "if (i === 0 && linkEl) { firstSlug = linkEl.attr(\"href\").replace(\"/author/\", \"\").replace(/\\/$/, \"\"); } "
+                + "out.push({ kind: \"html_quote\", text: textEl ? textEl.text() : \"\", author: authorEl ? authorEl.text() : \"\", tags: tags, source_url: ctx.url }); } "
+                + "return { payload: out, transition: { author_slug: firstSlug, next_page: 1 } }; }";
+
+        ScriptExecutionResult result = runner.execute(new ScriptExecutionRequest(
+                "quotes", "quotes-html", 1, script, htmlBuilder.toString(),
+                "text/html; charset=utf-8", "https://quotes.toscrape.com/", 200
+        ));
+        assertTrue(result.success(), result.errorMessage());
+        List<Map<String, Object>> payload = (List<Map<String, Object>>) result.payload();
+        assertEquals(10, payload.size());
+        assertEquals("Albert-Einstein", result.transition().get("author_slug"));
+        assertEquals(List.of("tag-a", "tag-b"), payload.get(0).get("tags"));
+
+        // Repeated calls with forbidden selector must still be rejected even with caching enabled
+        String forbidden = "function parse(ctx) { var cards = ctx.html.select('div.quote'); "
+                + "cards[0].selectFirst('span:matches(foo)'); "
+                + "cards[1].selectFirst('span:matches(foo)'); return { payload: {} }; }";
+        ScriptExecutionResult blocked = runner.execute(new ScriptExecutionRequest(
+                "quotes", "quotes-forbidden", 1, forbidden, htmlBuilder.toString(),
+                "text/html; charset=utf-8", "https://quotes.toscrape.com/", 200
+        ));
+        assertFalse(blocked.success());
+        assertEquals("js_exception", blocked.errorReason());
+        assertTrue(blocked.errorMessage().contains("forbidden in sandbox"));
+    }
 }

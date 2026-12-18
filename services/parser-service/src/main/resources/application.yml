@@ -39,7 +39,7 @@ parser:
     stale-retry-backoff-seconds: ${PARSER_TARGET_CONFIG_STALE_RETRY_BACKOFF_SECONDS:5}
   vm:
     statement-limit: ${PARSER_VM_STATEMENT_LIMIT:100000}
-    timeout-ms: ${PARSER_VM_TIMEOUT_MS:100}
+    timeout-ms: ${PARSER_VM_TIMEOUT_MS:500}
 
 management:
   endpoints:

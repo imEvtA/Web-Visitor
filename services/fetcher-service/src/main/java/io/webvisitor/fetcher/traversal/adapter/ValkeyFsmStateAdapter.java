@@ -75,13 +75,13 @@ public class ValkeyFsmStateAdapter implements FsmStatePort {
     @SuppressWarnings("rawtypes")
     private static final DefaultRedisScript<List> CLAIM_NEXT_NODE_SCRIPT = new DefaultRedisScript<>(
             "if redis.call('HGET', KEYS[1], 'run_id') ~= ARGV[1] " +
-                    "or redis.call('HGET', KEYS[1], 'status') ~= 'IN_PROGRESS' then return nil end " +
+                    "or redis.call('HGET', KEYS[1], 'status') ~= 'IN_PROGRESS' then return {} end " +
                     "local revisit = {} " +
                     "for i = 4, #ARGV do revisit[ARGV[i]] = true end " +
                     "local ttl = tonumber(ARGV[3]) " +
                     "while true do " +
                     "  local popped = redis.call('ZPOPMAX', KEYS[2], 1) " +
-                    "  if not popped or #popped == 0 then return nil end " +
+                    "  if not popped or #popped == 0 then return {} end " +
                     "  local nodeId = popped[1] " +
                     "  local color = redis.call('HGET', KEYS[3], nodeId) " +
                     "  if color ~= 'GRAY' and (color ~= 'BLACK' or revisit[nodeId]) then " +

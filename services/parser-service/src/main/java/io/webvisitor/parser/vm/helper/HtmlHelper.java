@@ -11,9 +11,11 @@ import org.jsoup.select.Selector;
 
 import java.lang.reflect.Field;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -25,8 +27,10 @@ public final class HtmlHelper {
 
     static final int MAX_SELECTOR_LENGTH = 512;
     static final int MAX_SELECT_RESULTS = 10_000;
+    static final int MAX_SELECTOR_CACHE_SIZE = 256;
 
     private final String rawHtml;
+    private final Map<String, Evaluator> selectorCache = new HashMap<>();
     private Document document;
 
     public HtmlHelper(String rawHtml) {
@@ -35,16 +39,37 @@ public final class HtmlHelper {
 
     @HostAccess.Export
     public List<HtmlElement> select(String cssSelector) {
-        Evaluator evaluator = parseAndValidateSelector(cssSelector);
+        Evaluator evaluator = resolveSelector(cssSelector);
         Elements matched = doc().select(evaluator);
-        return mapBounded(matched);
+        return wrapBounded(matched);
     }
 
     @HostAccess.Export
     public HtmlElement selectFirst(String cssSelector) {
-        Evaluator evaluator = parseAndValidateSelector(cssSelector);
+        Evaluator evaluator = resolveSelector(cssSelector);
         Element found = doc().selectFirst(evaluator);
-        return found != null ? new HtmlElement(found) : null;
+        return found != null ? new HtmlElement(found, this) : null;
+    }
+
+    Evaluator resolveSelector(String cssSelector) {
+        Evaluator cached = selectorCache.get(cssSelector);
+        if (cached != null) {
+            return cached;
+        }
+        Evaluator parsed = parseAndValidateSelector(cssSelector);
+        if (selectorCache.size() < MAX_SELECTOR_CACHE_SIZE) {
+            selectorCache.put(cssSelector, parsed);
+        }
+        return parsed;
+    }
+
+    List<HtmlElement> wrapBounded(Elements matched) {
+        if (matched.size() > MAX_SELECT_RESULTS) {
+            throw new IllegalStateException(
+                    "CSS selector matched " + matched.size() + " elements, exceeding limit " + MAX_SELECT_RESULTS
+            );
+        }
+        return matched.stream().map(el -> new HtmlElement(el, this)).toList();
     }
 
     static List<HtmlElement> mapBounded(Elements matched) {

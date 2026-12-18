@@ -2,6 +2,7 @@ package io.webvisitor.parser.vm.helper;
 
 import org.graalvm.polyglot.HostAccess;
 import org.jsoup.nodes.Element;
+import org.jsoup.select.Elements;
 import org.jsoup.select.Evaluator;
 
 import java.util.List;
@@ -12,9 +13,15 @@ import java.util.List;
 public final class HtmlElement {
 
     private final Element element;
+    private final HtmlHelper helper;
 
     public HtmlElement(Element element) {
+        this(element, null);
+    }
+
+    HtmlElement(Element element, HtmlHelper helper) {
         this.element = element;
+        this.helper = helper;
     }
 
     @HostAccess.Export
@@ -37,14 +44,19 @@ public final class HtmlElement {
 
     @HostAccess.Export
     public List<HtmlElement> select(String cssSelector) {
-        Evaluator evaluator = HtmlHelper.parseAndValidateSelector(cssSelector);
-        return HtmlHelper.mapBounded(element.select(evaluator));
+        Evaluator evaluator = helper != null
+                ? helper.resolveSelector(cssSelector)
+                : HtmlHelper.parseAndValidateSelector(cssSelector);
+        Elements matched = element.select(evaluator);
+        return helper != null ? helper.wrapBounded(matched) : HtmlHelper.mapBounded(matched);
     }
 
     @HostAccess.Export
     public HtmlElement selectFirst(String cssSelector) {
-        Evaluator evaluator = HtmlHelper.parseAndValidateSelector(cssSelector);
+        Evaluator evaluator = helper != null
+                ? helper.resolveSelector(cssSelector)
+                : HtmlHelper.parseAndValidateSelector(cssSelector);
         Element found = element.selectFirst(evaluator);
-        return found != null ? new HtmlElement(found) : null;
+        return found != null ? new HtmlElement(found, helper) : null;
     }
 }

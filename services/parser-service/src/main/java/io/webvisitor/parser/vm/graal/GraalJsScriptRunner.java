@@ -74,7 +74,7 @@ public class GraalJsScriptRunner implements ScriptRunnerPort {
 
     public GraalJsScriptRunner(
             @org.springframework.beans.factory.annotation.Value("${parser.vm.statement-limit:100000}") long statementLimit,
-            @org.springframework.beans.factory.annotation.Value("${parser.vm.timeout-ms:100}") long timeoutMs
+            @org.springframework.beans.factory.annotation.Value("${parser.vm.timeout-ms:500}") long timeoutMs
     ) {
         if (statementLimit <= 0) {
             throw new IllegalArgumentException("parser.vm.statement-limit must be > 0, got: " + statementLimit);
