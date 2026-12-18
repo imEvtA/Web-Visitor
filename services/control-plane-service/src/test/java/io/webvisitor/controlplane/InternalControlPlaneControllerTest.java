@@ -150,5 +150,40 @@ class InternalControlPlaneControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":\"dup\",\"name\":\"Dup\",\"policy\":{},\"output_schema\":{}}"))
                 .andExpect(status().isConflict());
+
+        // Invalid identifier with ':' or dot-traversal '.' / '..' rejected with 400 Bad Request
+        mockMvc.perform(post("/internal/v1/targets")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":\"bad:id\",\"name\":\"Bad\",\"policy\":{},\"output_schema\":{}}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/internal/v1/targets")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":\".\",\"name\":\"Dot\",\"policy\":{},\"output_schema\":{}}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/internal/v1/targets")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":\"..\",\"name\":\"DotDot\",\"policy\":{},\"output_schema\":{}}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/internal/v1/targets/t1/strategies")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"node_id\":\".\",\"script_body\":\"function parse(ctx){return {};}\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/internal/v1/targets/t1/strategies")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"node_id\":\"..\",\"script_body\":\"function parse(ctx){return {};}\"}"))
+                .andExpect(status().isBadRequest());
+
+        // Malformed JSON -> 400 Bad Request
+        mockMvc.perform(post("/internal/v1/targets")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{broken-json"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Malformed JSON request body"));
+
+        // Null exception message must NOT cause NPE 500
+        when(targetService.getTarget("nullmsg")).thenThrow(new ResourceNotFoundException(null));
+        mockMvc.perform(get("/internal/v1/targets/nullmsg"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("Resource not found"));
     }
 }

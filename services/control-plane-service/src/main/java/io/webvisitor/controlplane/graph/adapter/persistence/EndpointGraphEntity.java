@@ -3,9 +3,13 @@ package io.webvisitor.controlplane.graph.adapter.persistence;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.PostLoad;
+import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import org.springframework.data.domain.Persistable;
 
 import java.time.Instant;
 import java.util.Map;
@@ -13,11 +17,14 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "endpoint_graphs")
-public class EndpointGraphEntity {
+public class EndpointGraphEntity implements Persistable<UUID> {
 
     @Id
     @Column(name = "id", nullable = false)
     private UUID id;
+
+    @Transient
+    private boolean isNew = true;
 
     @Column(name = "target_id", nullable = false, length = 128)
     private String targetId;
@@ -54,8 +61,20 @@ public class EndpointGraphEntity {
         this.createdAt = createdAt;
     }
 
+    @Override
     public UUID getId() {
         return id;
+    }
+
+    @Override
+    public boolean isNew() {
+        return isNew;
+    }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() {
+        this.isNew = false;
     }
 
     public String getTargetId() {

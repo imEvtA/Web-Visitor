@@ -35,6 +35,7 @@ class EventSerializationTest {
                 "019b1234-0000-7000-8000-000000000001",
                 "ticket-concert-1",
                 "seats-api",
+                "https://tickets.example/api/events/101/seats",
                 now,
                 200,
                 "application/json",
@@ -46,11 +47,22 @@ class EventSerializationTest {
         String json = objectMapper.writeValueAsString(event);
         JsonNode tree = objectMapper.readTree(json);
         assertEquals("ticket-concert-1", tree.get("target_id").asString());
+        assertEquals("https://tickets.example/api/events/101/seats", tree.get("url").asString());
         assertEquals("lz4", tree.get("compression").asString());
         assertEquals(200, tree.get("http_status").asInt());
 
         NewPageEvent restored = objectMapper.readValue(json, NewPageEvent.class);
         assertEquals(event, restored);
+
+        // Legacy JSON without "url" still deserializes cleanly
+        String legacyJson = """
+                {"trace_id":"t1","target_id":"ticket-concert-1","node_id":"seats-api",
+                 "fetched_at":"2026-12-13T18:00:00.123Z","http_status":200,
+                 "content_type":"application/json","valkey_key":"page:ticket-concert-1:seats-api:t1",
+                 "compression":"none","content_hash":"sha256:abc"}
+                """;
+        NewPageEvent legacyRestored = objectMapper.readValue(legacyJson, NewPageEvent.class);
+        assertNull(legacyRestored.url());
     }
 
     @Test

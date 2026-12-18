@@ -6,6 +6,8 @@ import io.webvisitor.controlplane.common.PolicyValidationException;
 import io.webvisitor.controlplane.graph.adapter.persistence.EndpointGraphEntity;
 import io.webvisitor.controlplane.graph.adapter.persistence.EndpointGraphRepository;
 import io.webvisitor.controlplane.graph.application.GraphService;
+import io.webvisitor.controlplane.outbox.adapter.persistence.OutboxEventEntity;
+import io.webvisitor.controlplane.outbox.adapter.persistence.OutboxEventRepository;
 import io.webvisitor.controlplane.outbox.application.OutboxService;
 import io.webvisitor.controlplane.strategy.adapter.persistence.StrategyEntity;
 import io.webvisitor.controlplane.strategy.adapter.persistence.StrategyRepository;
@@ -22,6 +24,7 @@ import io.webvisitor.contracts.events.GraphUpdateEvent;
 import io.webvisitor.contracts.events.StrategyUpdateEvent;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.List;
@@ -37,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -88,9 +92,23 @@ class ControlPlaneServicesTest {
                 Map.of("nodes", List.of("events-html")),
                 Instant.now()
         );
-        when(targetRepository.findById("t1")).thenReturn(Optional.of(existing));
+        when(targetRepository.findByIdForUpdate("t1")).thenReturn(Optional.of(existing));
         when(targetRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(graphRepository.findByTargetIdAndActiveTrue("t1")).thenReturn(Optional.of(activeGraph));
+
+        assertThrows(IllegalArgumentException.class, () -> service.createTarget(
+                "bad:colon", "Bad", TargetStatus.ACTIVE, Map.of(), Map.of()
+        ));
+        assertThrows(IllegalArgumentException.class, () -> service.createTarget(
+                ".", "Dot", TargetStatus.ACTIVE, Map.of(), Map.of()
+        ));
+        assertThrows(IllegalArgumentException.class, () -> service.createTarget(
+                "..", "DotDot", TargetStatus.ACTIVE, Map.of(), Map.of()
+        ));
+        assertThrows(IllegalArgumentException.class, () -> service.createTarget(
+                ".hidden", "Hidden", TargetStatus.ACTIVE, Map.of(), Map.of()
+        ));
+        assertThrows(IllegalArgumentException.class, () -> service.getTarget(".."));
 
         TargetEntity updated = service.updateStatus("t1", TargetStatus.PAUSED);
         assertEquals(TargetStatus.PAUSED, updated.getStatus());
@@ -99,6 +117,12 @@ class ControlPlaneServicesTest {
         verify(outboxService).enqueue(eq("TARGET"), eq("t1"), eq(Topics.GRAPH_UPDATES), eq("t1"), eventCaptor.capture());
         assertEquals(TargetStatus.PAUSED, eventCaptor.getValue().targetStatus());
         assertEquals(3, eventCaptor.getValue().graphVersion());
+
+        // Updating status without an active graph succeeds without enqueuing an outbox event
+        when(graphRepository.findByTargetIdAndActiveTrue("t1")).thenReturn(Optional.empty());
+        TargetEntity resumed = service.updateStatus("t1", TargetStatus.ACTIVE);
+        assertEquals(TargetStatus.ACTIVE, resumed.getStatus());
+        verify(outboxService, times(1)).enqueue(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -124,7 +148,7 @@ class ControlPlaneServicesTest {
                 Map.of("nodes", List.of("old")),
                 Instant.now()
         );
-        when(targetRepository.findById("t1")).thenReturn(Optional.of(target));
+        when(targetRepository.findByIdForUpdate("t1")).thenReturn(Optional.of(target));
         when(graphRepository.findByTargetIdAndActiveTrue("t1")).thenReturn(Optional.of(previous));
         when(graphRepository.findMaxVersionByTargetId("t1")).thenReturn(1);
         when(graphRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -164,7 +188,7 @@ class ControlPlaneServicesTest {
                 "MANUAL",
                 Instant.now()
         );
-        when(targetRepository.findById("t-inline")).thenReturn(Optional.of(inlineTarget));
+        when(targetRepository.findByIdForUpdate("t-inline")).thenReturn(Optional.of(inlineTarget));
         when(strategyRepository.findByTargetIdAndNodeIdAndStatus("t-inline", "seats-api", StrategyStatus.ACTIVE))
                 .thenReturn(Optional.of(oldActive));
         when(strategyRepository.findMaxVersion("t-inline", "seats-api")).thenReturn(1);
@@ -203,10 +227,45 @@ class ControlPlaneServicesTest {
                 Map.of("type", "object"),
                 Instant.now()
         );
-        when(targetRepository.findById("t-ref")).thenReturn(Optional.of(refTarget));
+        when(targetRepository.findByIdForUpdate("t-ref")).thenReturn(Optional.of(refTarget));
         when(strategyRepository.findByTargetIdAndNodeIdAndStatus("t-ref", "news", StrategyStatus.ACTIVE))
                 .thenReturn(Optional.empty());
         when(strategyRepository.findMaxVersion("t-ref", "news")).thenReturn(0);
+
+        assertThrows(IllegalArgumentException.class, () -> service.createAndActivateStrategy(
+                "t-ref", "bad:node", "function parse(ctx){return {};}", "MANUAL"
+        ));
+        assertThrows(IllegalArgumentException.class, () -> service.createAndActivateStrategy(
+                "t-ref", ".", "function parse(ctx){return {};}", "MANUAL"
+        ));
+        assertThrows(IllegalArgumentException.class, () -> service.createAndActivateStrategy(
+                "t-ref", "..", "function parse(ctx){return {};}", "MANUAL"
+        ));
+        assertThrows(IllegalArgumentException.class, () -> service.createAndActivateStrategy(
+                "t-ref", "news", "function parse(ctx){return {};}", "   "
+        ));
+        assertThrows(IllegalArgumentException.class, () -> service.createAndActivateStrategy(
+                "t-ref", "news", "function parse(ctx){return {};}", ""
+        ));
+        assertThrows(IllegalArgumentException.class, () -> service.createAndActivateStrategy(
+                "t-ref", "news", "function parse(ctx){return {};}", "UNKNOWN_AUTHOR"
+        ));
+
+        TargetEntity badDeliveryTarget = new TargetEntity(
+                "t-bad-delivery",
+                "BadDelivery",
+                TargetStatus.ACTIVE,
+                Map.of("delivery_mode", "s3"),
+                Map.of("type", "object"),
+                Instant.now()
+        );
+        when(targetRepository.findByIdForUpdate("t-bad-delivery")).thenReturn(Optional.of(badDeliveryTarget));
+        when(strategyRepository.findByTargetIdAndNodeIdAndStatus("t-bad-delivery", "news", StrategyStatus.ACTIVE))
+                .thenReturn(Optional.empty());
+        when(strategyRepository.findMaxVersion("t-bad-delivery", "news")).thenReturn(0);
+        assertThrows(IllegalStateException.class, () -> service.createAndActivateStrategy(
+                "t-bad-delivery", "news", "function parse(ctx){return {};}", "MANUAL"
+        ));
 
         service.createAndActivateStrategy("t-ref", "news", "function parse(ctx){return {};}", "LLM_AGENT");
         verify(strategyRepository, times(1)).saveAndFlush(any());
@@ -222,5 +281,24 @@ class ControlPlaneServicesTest {
         assertNull(refEvent.scriptBody());
         assertEquals("/internal/v1/strategies/t-ref/news/versions/1", refEvent.scriptUri());
         assertEquals(2.0, meterRegistry.counter("visitor_strategy_updates_total").count());
+    }
+
+    @Test
+    void outboxServiceGeneratesUuidV7Identifiers() {
+        OutboxEventRepository repository = mock(OutboxEventRepository.class);
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        OutboxService outboxService = new OutboxService(repository, JsonMapper.builder().build());
+
+        OutboxEventEntity saved = outboxService.enqueue(
+                "TARGET",
+                "t1",
+                Topics.GRAPH_UPDATES,
+                "t1",
+                Map.of("target_id", "t1")
+        );
+
+        assertEquals(7, saved.getId().version());
+        assertEquals(2, saved.getId().variant());
+        verify(repository, never()).countByStatus(any());
     }
 }

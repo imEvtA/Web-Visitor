@@ -12,6 +12,7 @@ public record NewPageEvent(
         @JsonProperty("trace_id") String traceId,
         @JsonProperty("target_id") String targetId,
         @JsonProperty("node_id") String nodeId,
+        @JsonProperty("url") String url,
         @JsonProperty("fetched_at") Instant fetchedAt,
         @JsonProperty("http_status") int httpStatus,
         @JsonProperty("content_type") String contentType,

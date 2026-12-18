@@ -24,17 +24,22 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 valkey:
+  command-timeout-ms: ${VALKEY_COMMAND_TIMEOUT_MS:3000}
   cache:
     host: ${VALKEY_CACHE_HOST:localhost}
     port: ${VALKEY_CACHE_PORT:6379}
 
 control-plane:
   base-url: ${CONTROL_PLANE_URL:http://localhost:8081}
+  strategies-path: ${CONTROL_PLANE_STRATEGIES_PATH:/internal/v1/strategies/}
 
 parser:
+  target-config-cache:
+    ttl-seconds: ${PARSER_TARGET_CONFIG_TTL_SECONDS:60}
+    stale-retry-backoff-seconds: ${PARSER_TARGET_CONFIG_STALE_RETRY_BACKOFF_SECONDS:5}
   vm:
     statement-limit: ${PARSER_VM_STATEMENT_LIMIT:100000}
-    timeout-ms: ${PARSER_VM_TIMEOUT_MS:250}
+    timeout-ms: ${PARSER_VM_TIMEOUT_MS:100}
 
 management:
   endpoints:

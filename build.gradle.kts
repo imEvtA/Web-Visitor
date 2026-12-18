@@ -1,5 +1,7 @@
+import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.tasks.SourceSetContainer
+
 plugins {
-    id("java")
     id("org.springframework.boot") version "4.1.1" apply false
     id("io.spring.dependency-management") version "1.1.7" apply false
 }
@@ -17,7 +19,7 @@ subprojects {
     apply(plugin = "java")
     apply(plugin = "io.spring.dependency-management")
 
-    java {
+    extensions.configure<JavaPluginExtension> {
         toolchain {
             languageVersion.set(JavaLanguageVersion.of(25))
         }
@@ -40,11 +42,12 @@ subprojects {
         }
     }
 
+    val testSourceSet = extensions.getByType<SourceSetContainer>().named("test")
     tasks.register<Test>("integrationTest") {
         description = "Runs Docker/Testcontainers integration tests."
         group = "verification"
-        testClassesDirs = sourceSets["test"].output.classesDirs
-        classpath = sourceSets["test"].runtimeClasspath
+        testClassesDirs = testSourceSet.get().output.classesDirs
+        classpath = testSourceSet.get().runtimeClasspath
         useJUnitPlatform {
             includeTags("integration")
         }

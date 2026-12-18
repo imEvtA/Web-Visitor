@@ -5,6 +5,7 @@ import io.webvisitor.contracts.Topics;
 import io.webvisitor.contracts.events.DlqEvent;
 import io.webvisitor.contracts.events.GraphUpdateEvent;
 import io.webvisitor.contracts.events.ParsedDataEvent;
+import io.webvisitor.contracts.util.UuidV7;
 import io.webvisitor.fetcher.classifier.domain.EventPublisherPort;
 import io.webvisitor.fetcher.traversal.application.GraphTraversalService;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -17,7 +18,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.UUID;
 
 @Component
 public class KafkaGraphConsumers {
@@ -44,6 +44,12 @@ public class KafkaGraphConsumers {
     )
     public void onGraphUpdate(ConsumerRecord<String, String> record) {
         if (record.value() == null) {
+            if (record.key() != null && !record.key().isBlank()) {
+                graphTraversalService.onGraphTombstone(record.key());
+            } else {
+                log.warn("Ignoring graph tombstone with null or blank key at partition {} offset {}",
+                        record.partition(), record.offset());
+            }
             return;
         }
         GraphUpdateEvent event;
@@ -55,10 +61,13 @@ public class KafkaGraphConsumers {
             return;
         }
         try {
+            if (event == null) {
+                throw new IllegalArgumentException("GraphUpdateEvent payload must not be null");
+            }
             graphTraversalService.onGraphUpdate(event);
-        } catch (Exception ex) {
-            log.warn("Failed to apply graph update for key {}", record.key(), ex);
-            sendToDlq(record, Topics.GRAPH_UPDATES, "GRAPH_PROCESSING_ERROR", ex);
+        } catch (IllegalArgumentException ex) {
+            log.warn("Invalid graph update for key {}: {}", record.key(), ex.getMessage());
+            sendToDlq(record, Topics.GRAPH_UPDATES, "GRAPH_VALIDATION_ERROR", ex);
         }
     }
 
@@ -76,32 +85,39 @@ public class KafkaGraphConsumers {
             return;
         }
         try {
+            if (event == null) {
+                throw new IllegalArgumentException("ParsedDataEvent payload must not be null");
+            }
             graphTraversalService.onParsedData(event);
-        } catch (Exception ex) {
-            log.warn("Failed to process parsed-data event for key {}", record.key(), ex);
-            sendToDlq(record, Topics.PARSED_DATA, "PARSED_DATA_PROCESSING_ERROR", ex);
+        } catch (IllegalArgumentException ex) {
+            log.warn("Invalid parsed-data event for key {}: {}", record.key(), ex.getMessage());
+            sendToDlq(record, Topics.PARSED_DATA, "PARSED_DATA_VALIDATION_ERROR", ex);
         }
     }
 
     private void sendToDlq(ConsumerRecord<String, String> record, String topic, String errorCode, Exception ex) {
         String traceId = extractTraceId(record);
+        String errorMessage = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
         DlqEvent dlqEvent = new DlqEvent(
                 traceId,
                 topic,
                 "fetcher-service",
                 errorCode,
-                ex.getMessage(),
+                errorMessage,
                 Instant.now(),
                 record.value()
         );
         eventPublisherPort.publishDlq(record.key(), dlqEvent);
     }
 
-    private static String extractTraceId(ConsumerRecord<String, String> record) {
+    static String extractTraceId(ConsumerRecord<?, ?> record) {
         var header = record.headers().lastHeader(EventHeaders.TRACE_ID);
         if (header != null && header.value() != null) {
-            return new String(header.value(), StandardCharsets.UTF_8);
+            String traceId = new String(header.value(), StandardCharsets.UTF_8);
+            if (!traceId.isBlank()) {
+                return traceId;
+            }
         }
-        return UUID.randomUUID().toString();
+        return UuidV7.randomUuidString();
     }
 }

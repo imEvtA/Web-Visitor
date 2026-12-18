@@ -9,8 +9,11 @@ import java.util.UUID;
 
 public interface OutboxEventRepository extends JpaRepository<OutboxEventEntity, UUID> {
 
+    @Query(value = "SELECT pg_try_advisory_xact_lock(:lockKey)", nativeQuery = true)
+    boolean tryAcquirePublisherLock(@Param("lockKey") long lockKey);
+
     @Query(
-            value = "SELECT * FROM outbox_events WHERE status = 'PENDING' ORDER BY created_at ASC LIMIT :limit FOR UPDATE SKIP LOCKED",
+            value = "SELECT * FROM outbox_events WHERE status = 'PENDING' ORDER BY seq ASC LIMIT :limit FOR UPDATE",
             nativeQuery = true
     )
     List<OutboxEventEntity> findPendingBatchForUpdate(@Param("limit") int limit);

@@ -1,5 +1,6 @@
 package io.webvisitor.mocktarget.api;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.webvisitor.mocktarget.state.FaultState;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -9,9 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -40,7 +39,7 @@ public class MockTargetController {
         return ResponseEntity.ok().contentType(TEXT_HTML_UTF8).body(html);
     }
 
-    @GetMapping(value = "/api/events/{id}/seats", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = "/api/events/{id}/seats")
     public ResponseEntity<?> getEventSeats(
             @PathVariable("id") String eventId,
             @RequestParam(value = "cursor", required = false) String cursor
@@ -56,33 +55,34 @@ public class MockTargetController {
         }
 
         if (cursor == null || cursor.isBlank()) {
-            return ResponseEntity.ok(Map.of(
-                    "event_id", eventId,
-                    "page", 1,
-                    "has_next_page", true,
-                    "next_cursor", "page-2",
-                    "seats", List.of(
-                            Map.of("sector", "A1", "row", 1, "price", 8500, "available", state.seatsAvailable()),
-                            Map.of("sector", "A2", "row", 2, "price", 6500, "available", state.seatsAvailable())
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(new SeatsPageResponse(
+                    eventId,
+                    1,
+                    true,
+                    "page-2",
+                    List.of(
+                            new SeatItem("A1", 1, 8500, state.seatsAvailable()),
+                            new SeatItem("A2", 2, 6500, state.seatsAvailable())
                     )
             ));
         }
         if ("page-2".equals(cursor)) {
-            return ResponseEntity.ok(Map.of(
-                    "event_id", eventId,
-                    "page", 2,
-                    "has_next_page", false,
-                    "next_cursor", "",
-                    "seats", List.of(
-                            Map.of("sector", "B1", "row", 5, "price", 4500, "available", state.seatsAvailable()),
-                            Map.of("sector", "B2", "row", 6, "price", 3500, "available", state.seatsAvailable())
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(new SeatsPageResponse(
+                    eventId,
+                    2,
+                    false,
+                    "",
+                    List.of(
+                            new SeatItem("B1", 5, 4500, state.seatsAvailable()),
+                            new SeatItem("B2", 6, 3500, state.seatsAvailable())
                     )
             ));
         }
-        return ResponseEntity.badRequest().body(Map.of("error", "Unknown cursor: " + cursor));
+        return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON)
+                .body(new ErrorResponse("Unknown cursor: " + cursor));
     }
 
-    @GetMapping(value = "/api/events/{id}/vip-reserve-check", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = "/api/events/{id}/vip-reserve-check")
     public ResponseEntity<?> checkVipReserve(@PathVariable("id") String eventId) {
         FaultState.Snapshot state = faultState.snapshot();
         String path = "/api/events/" + eventId + "/vip-reserve-check";
@@ -93,12 +93,11 @@ public class MockTargetController {
         if (!KNOWN_EVENTS.contains(eventId)) {
             return ResponseEntity.notFound().build();
         }
-        return ResponseEntity.ok(Map.of(
-                "event_id", eventId,
-                "sector", "VIP",
-                "price", 25000,
-                "vip_available", state.vipAvailable(),
-                "checked_at", Instant.now().toString()
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(new VipReserveResponse(
+                eventId,
+                "VIP",
+                25000,
+                state.vipAvailable()
         ));
     }
 
@@ -232,5 +231,33 @@ public class MockTargetController {
                 </body>
                 </html>
                 """;
+    }
+
+    public record SeatItem(
+            String sector,
+            int row,
+            int price,
+            int available
+    ) {
+    }
+
+    public record SeatsPageResponse(
+            @JsonProperty("event_id") String eventId,
+            int page,
+            @JsonProperty("has_next_page") boolean hasNextPage,
+            @JsonProperty("next_cursor") String nextCursor,
+            List<SeatItem> seats
+    ) {
+    }
+
+    public record VipReserveResponse(
+            @JsonProperty("event_id") String eventId,
+            String sector,
+            int price,
+            @JsonProperty("vip_available") boolean vipAvailable
+    ) {
+    }
+
+    public record ErrorResponse(String error) {
     }
 }

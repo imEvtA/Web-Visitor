@@ -2,6 +2,7 @@ package io.webvisitor.controlplane.outbox.application;
 
 import io.webvisitor.controlplane.outbox.adapter.persistence.OutboxEventEntity;
 import io.webvisitor.controlplane.outbox.adapter.persistence.OutboxEventRepository;
+import io.webvisitor.contracts.util.UuidV7;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -10,7 +11,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.util.Map;
-import java.util.UUID;
 
 /**
  * Enqueues domain events into {@code outbox_events} within the caller's database transaction.
@@ -39,7 +39,7 @@ public class OutboxService {
     ) {
         Map<String, Object> payloadMap = objectMapper.convertValue(eventPayload, MAP_TYPE);
         OutboxEventEntity entity = new OutboxEventEntity(
-                UUID.randomUUID(),
+                UuidV7.randomUuid(),
                 aggregateType,
                 aggregateId,
                 topic,

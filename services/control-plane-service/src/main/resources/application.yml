@@ -23,12 +23,19 @@ spring:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
       acks: all
+      properties:
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
 
 control-plane:
+  strategies-api-prefix: /internal/v1/strategies/
   outbox:
     enabled: ${OUTBOX_ENABLED:true}
     poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:1000}
     batch-size: ${OUTBOX_BATCH_SIZE:50}
+    max-attempts: ${OUTBOX_MAX_ATTEMPTS:10}
+    send-timeout-seconds: ${OUTBOX_SEND_TIMEOUT_SECONDS:15}
 
 management:
   endpoints:

@@ -2,6 +2,7 @@ package io.webvisitor.parser.vm.helper;
 
 import org.graalvm.polyglot.HostAccess;
 import org.jsoup.nodes.Element;
+import org.jsoup.select.Evaluator;
 
 import java.util.List;
 
@@ -23,8 +24,8 @@ public final class HtmlElement {
 
     @HostAccess.Export
     public String attr(String name) {
-        if (name == null) {
-            return "";
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Attribute name must not be null or blank");
         }
         return element.attr(name);
     }
@@ -36,18 +37,14 @@ public final class HtmlElement {
 
     @HostAccess.Export
     public List<HtmlElement> select(String cssSelector) {
-        if (cssSelector == null || cssSelector.isBlank()) {
-            return List.of();
-        }
-        return element.select(cssSelector).stream().map(HtmlElement::new).toList();
+        Evaluator evaluator = HtmlHelper.parseAndValidateSelector(cssSelector);
+        return HtmlHelper.mapBounded(element.select(evaluator));
     }
 
     @HostAccess.Export
     public HtmlElement selectFirst(String cssSelector) {
-        if (cssSelector == null || cssSelector.isBlank()) {
-            return null;
-        }
-        Element found = element.selectFirst(cssSelector);
+        Evaluator evaluator = HtmlHelper.parseAndValidateSelector(cssSelector);
+        Element found = element.selectFirst(evaluator);
         return found != null ? new HtmlElement(found) : null;
     }
 }

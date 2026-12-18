@@ -19,4 +19,6 @@ dependencies {
     implementation("org.jsoup:jsoup:1.18.3")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers")
 }

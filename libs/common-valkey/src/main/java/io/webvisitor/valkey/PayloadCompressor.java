@@ -1,15 +1,16 @@
 package io.webvisitor.valkey;
 
 import com.github.luben.zstd.Zstd;
-import com.github.luben.zstd.ZstdInputStream;
+import com.github.luben.zstd.ZstdException;
+import com.github.luben.zstd.ZstdInputStreamNoFinalizer;
 import io.webvisitor.contracts.enums.CompressionType;
 import net.jpountz.lz4.LZ4Compressor;
+import net.jpountz.lz4.LZ4Exception;
 import net.jpountz.lz4.LZ4Factory;
-import net.jpountz.lz4.LZ4FastDecompressor;
+import net.jpountz.lz4.LZ4SafeDecompressor;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
@@ -20,9 +21,11 @@ public final class PayloadCompressor {
 
     private static final int LZ4_HEADER_BYTES = Integer.BYTES;
     private static final int MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
+    private static final long MAX_LZ4_EXPANSION_RATIO = 256L;
+    private static final long LZ4_EXPANSION_SLACK_BYTES = 64L;
     private static final LZ4Factory LZ4_FACTORY = LZ4Factory.fastestInstance();
     private static final LZ4Compressor LZ4_COMPRESSOR = LZ4_FACTORY.fastCompressor();
-    private static final LZ4FastDecompressor LZ4_DECOMPRESSOR = LZ4_FACTORY.fastDecompressor();
+    private static final LZ4SafeDecompressor LZ4_DECOMPRESSOR = LZ4_FACTORY.safeDecompressor();
 
     private PayloadCompressor() {
     }
@@ -30,6 +33,11 @@ public final class PayloadCompressor {
     public static byte[] compress(byte[] payload, CompressionType compressionType) {
         Objects.requireNonNull(payload, "payload must not be null");
         Objects.requireNonNull(compressionType, "compressionType must not be null");
+        if (payload.length > MAX_DECOMPRESSED_BYTES) {
+            throw new IllegalArgumentException(
+                    "Payload exceeds max allowed size of " + MAX_DECOMPRESSED_BYTES + " bytes: " + payload.length
+            );
+        }
 
         return switch (compressionType) {
             case NONE -> payload;
@@ -43,7 +51,14 @@ public final class PayloadCompressor {
         Objects.requireNonNull(compressionType, "compressionType must not be null");
 
         return switch (compressionType) {
-            case NONE -> compressed;
+            case NONE -> {
+                if (compressed.length > MAX_DECOMPRESSED_BYTES) {
+                    throw new IllegalArgumentException(
+                            "Payload exceeds max decompressed size of " + MAX_DECOMPRESSED_BYTES + " bytes: " + compressed.length
+                    );
+                }
+                yield compressed;
+            }
             case LZ4 -> decompressLz4(compressed);
             case ZSTD -> decompressZstd(compressed);
         };
@@ -79,10 +94,31 @@ public final class PayloadCompressor {
             }
             return new byte[0];
         }
+        int srcLen = compressed.length - LZ4_HEADER_BYTES;
+        if (srcLen <= 0) {
+            throw new IllegalArgumentException("Invalid LZ4 payload: missing compressed block");
+        }
+        if ((long) originalLength > (long) srcLen * MAX_LZ4_EXPANSION_RATIO + LZ4_EXPANSION_SLACK_BYTES) {
+            throw new IllegalArgumentException(
+                    "Invalid LZ4 payload: declared length " + originalLength
+                            + " exceeds maximum possible expansion for " + srcLen + " compressed bytes"
+            );
+        }
         byte[] restored = new byte[originalLength];
-        int bytesRead = LZ4_DECOMPRESSOR.decompress(compressed, LZ4_HEADER_BYTES, restored, 0, originalLength);
-        if (LZ4_HEADER_BYTES + bytesRead != compressed.length) {
-            throw new IllegalArgumentException("Invalid LZ4 payload: trailing bytes after compressed block");
+        int decompressedLength;
+        try {
+            decompressedLength = LZ4_DECOMPRESSOR.decompress(
+                    compressed, LZ4_HEADER_BYTES, srcLen,
+                    restored, 0, originalLength
+            );
+        } catch (LZ4Exception ex) {
+            throw new IllegalArgumentException("Invalid LZ4 payload: " + ex.getMessage(), ex);
+        }
+        if (decompressedLength != originalLength) {
+            throw new IllegalArgumentException(
+                    "Invalid LZ4 payload: decompressed length " + decompressedLength
+                            + " does not match header " + originalLength
+            );
         }
         return restored;
     }
@@ -91,14 +127,14 @@ public final class PayloadCompressor {
         if (compressed.length == 0) {
             throw new IllegalArgumentException("Invalid ZSTD payload: empty input");
         }
-        try (ZstdInputStream zis = new ZstdInputStream(new ByteArrayInputStream(compressed))) {
+        try (ZstdInputStreamNoFinalizer zis = new ZstdInputStreamNoFinalizer(new ByteArrayInputStream(compressed))) {
             byte[] data = zis.readNBytes(MAX_DECOMPRESSED_BYTES + 1);
             if (data.length > MAX_DECOMPRESSED_BYTES) {
                 throw new IllegalArgumentException("ZSTD payload exceeds max decompressed size of " + MAX_DECOMPRESSED_BYTES + " bytes");
             }
             return data;
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed to decompress ZSTD payload", ex);
+        } catch (IOException | ZstdException ex) {
+            throw new IllegalArgumentException("Invalid ZSTD payload: " + ex.getMessage(), ex);
         }
     }
 }

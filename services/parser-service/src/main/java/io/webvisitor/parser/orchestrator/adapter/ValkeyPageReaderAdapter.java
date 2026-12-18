@@ -18,8 +18,8 @@ public class ValkeyPageReaderAdapter implements ValkeyPageReaderPort {
 
     @Override
     public Optional<byte[]> readPage(String valkeyKey) {
-        if (valkeyKey == null || valkeyKey.isBlank()) {
-            return Optional.empty();
+        if (valkeyKey == null || valkeyKey.isBlank() || !valkeyKey.startsWith("page:")) {
+            throw new IllegalArgumentException("valkeyKey must be non-blank and start with 'page:'");
         }
         return Optional.ofNullable(cacheValkeyTemplate.opsForValue().get(valkeyKey));
     }

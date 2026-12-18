@@ -8,7 +8,7 @@ services:
       - --kafka-addr
       - internal://0.0.0.0:9092,external://0.0.0.0:19092
       - --advertise-kafka-addr
-      - internal://redpanda:9092,external://localhost:19092
+      - internal://redpanda:9092,external://localhost:${REDPANDA_EXTERNAL_PORT:-19092}
       - --pandaproxy-addr
       - internal://0.0.0.0:8082,external://0.0.0.0:18082
       - --advertise-pandaproxy-addr
@@ -25,13 +25,17 @@ services:
       - 512M
       - --mode
       - dev-container
+      - --set
+      - auto_create_topics_enabled=false
       - --default-log-level=info
     ports:
-      - "${REDPANDA_EXTERNAL_PORT:-19092}:19092"
-      - "18081:18081"
-      - "18082:18082"
+      - "${BIND_HOST:-127.0.0.1}:${REDPANDA_EXTERNAL_PORT:-19092}:19092"
+      - "${BIND_HOST:-127.0.0.1}:18081:18081"
+      - "${BIND_HOST:-127.0.0.1}:18082:18082"
     volumes:
       - redpanda-data:/var/lib/redpanda/data
+    mem_limit: 1g
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
       interval: 10s
@@ -50,6 +54,7 @@ services:
     volumes:
       - ./redpanda/init-topics.sh:/init-topics.sh:ro
     entrypoint: ["/bin/bash", "/init-topics.sh"]
+    mem_limit: 256m
     restart: "no"
 
   redpanda-console:
@@ -61,7 +66,9 @@ services:
     environment:
       KAFKA_BROKERS: redpanda:9092
     ports:
-      - "${REDPANDA_CONSOLE_PORT:-8080}:8080"
+      - "${BIND_HOST:-127.0.0.1}:${REDPANDA_CONSOLE_PORT:-8080}:8080"
+    mem_limit: 128m
+    restart: unless-stopped
 
   postgres:
     image: postgres:17-alpine
@@ -71,9 +78,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-web_visitor}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-web_visitor}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${BIND_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    mem_limit: 512m
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-web_visitor} -d ${POSTGRES_DB:-web_visitor}"]
       interval: 5s
@@ -83,16 +92,29 @@ services:
   valkey:
     image: valkey/valkey:8-alpine
     container_name: web-visitor-valkey
-    command: ["valkey-server", "--maxmemory-policy", "noeviction"]
+    command: ["valkey-server", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--save", ""]
     ports:
-      - "${VALKEY_PORT:-6379}:6379"
+      - "${BIND_HOST:-127.0.0.1}:${VALKEY_PORT:-6379}:6379"
     volumes:
       - valkey-data:/data
+    mem_limit: 384m
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  valkey-exporter:
+    image: oliver006/redis_exporter:v1.67.0-alpine
+    container_name: web-visitor-valkey-exporter
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      REDIS_ADDR: redis://valkey:6379
+    mem_limit: 64m
+    restart: unless-stopped
 
   prometheus:
     image: prom/prometheus:v3.2.1
@@ -101,24 +123,41 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
     ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
+      - "${BIND_HOST:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
   grafana:
     image: grafana/grafana:11.5.2
     container_name: web-visitor-grafana
     depends_on:
-      - prometheus
+      prometheus:
+        condition: service_healthy
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
+      - "${BIND_HOST:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
 
   mock-target-server:
     build:
@@ -128,7 +167,9 @@ services:
     environment:
       SERVER_PORT: 8089
     ports:
-      - "${MOCK_TARGET_PORT:-8089}:8089"
+      - "${BIND_HOST:-127.0.0.1}:${MOCK_TARGET_PORT:-8089}:8089"
+    mem_limit: 512m
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8089/actuator/health"]
       interval: 10s
@@ -155,7 +196,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-web_visitor}
       REDPANDA_BOOTSTRAP_SERVERS: redpanda:9092
     ports:
-      - "${CONTROL_PLANE_PORT:-8081}:8081"
+      - "${BIND_HOST:-127.0.0.1}:${CONTROL_PLANE_PORT:-8081}:8081"
+    mem_limit: 512m
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8081/actuator/health"]
       interval: 10s
@@ -183,7 +226,9 @@ services:
       VALKEY_STATE_HOST: valkey
       VALKEY_STATE_PORT: 6379
     ports:
-      - "${FETCHER_PORT:-8082}:8082"
+      - "${BIND_HOST:-127.0.0.1}:${FETCHER_PORT:-8082}:8082"
+    mem_limit: 512m
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8082/actuator/health"]
       interval: 10s
@@ -212,7 +257,9 @@ services:
       VALKEY_CACHE_PORT: 6379
       CONTROL_PLANE_URL: http://control-plane-service:8081
     ports:
-      - "${PARSER_PORT:-8083}:8083"
+      - "${BIND_HOST:-127.0.0.1}:${PARSER_PORT:-8083}:8083"
+    mem_limit: 768m
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8083/actuator/health"]
       interval: 10s

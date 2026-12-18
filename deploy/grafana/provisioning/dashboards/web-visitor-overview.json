@@ -5,7 +5,7 @@
   "tags": ["web-visitor", "stage1"],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5s",
   "panels": [
     {
@@ -14,6 +14,7 @@
       "title": "Fetcher Requests by Classification",
       "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
       "targets": [
         {
           "expr": "sum by (target, node, classification) (rate(visitor_fetch_requests_total[1m]))",
@@ -27,6 +28,7 @@
       "title": "Fetcher Latency p95 (s)",
       "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
       "targets": [
         {
           "expr": "histogram_quantile(0.95, sum by (le, target, node) (rate(visitor_fetch_latency_seconds_bucket[1m])))",
@@ -37,34 +39,28 @@
     {
       "id": 3,
       "type": "timeseries",
-      "title": "Dedup Skipped & Valkey Write Bytes",
+      "title": "Dedup Skipped Rate",
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
       "targets": [
         {
           "expr": "sum by (target, node) (rate(visitor_dedup_skipped_total[1m]))",
           "legendFormat": "dedup skipped {{target}}/{{node}}"
-        },
-        {
-          "expr": "sum by (target) (rate(visitor_valkey_write_bytes_sum[1m]))",
-          "legendFormat": "valkey bytes/s {{target}}"
         }
       ]
     },
     {
       "id": 4,
       "type": "timeseries",
-      "title": "Parser Duration & GraalJS VM Errors",
+      "title": "Parser Latency p95 (s)",
       "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
       "targets": [
         {
-          "expr": "sum by (target, node) (rate(visitor_parse_duration_seconds_sum[1m]))",
-          "legendFormat": "parse s/s {{target}}/{{node}}"
-        },
-        {
-          "expr": "sum by (reason) (increase(visitor_vm_errors_total[5m]))",
-          "legendFormat": "vm error [{{reason}}]"
+          "expr": "histogram_quantile(0.95, sum by (le, target, node) (rate(visitor_parse_duration_seconds_bucket[1m])))",
+          "legendFormat": "{{target}}/{{node}} p95"
         }
       ]
     },
@@ -74,6 +70,7 @@
       "title": "Schema Validation (Valid vs Invalid)",
       "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
       "targets": [
         {
           "expr": "sum by (target, status) (increase(visitor_schema_validation_total[5m]))",
@@ -84,9 +81,28 @@
     {
       "id": 6,
       "type": "timeseries",
-      "title": "DLQ Messages & Outbox Pending",
+      "title": "GraalJS VM Errors & Strategy Degraded",
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        {
+          "expr": "sum by (reason) (increase(visitor_vm_errors_total[5m]))",
+          "legendFormat": "vm error [{{reason}}]"
+        },
+        {
+          "expr": "sum by (target, node) (increase(visitor_strategy_degraded_total[5m]))",
+          "legendFormat": "degraded {{target}}/{{node}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "DLQ Messages, Outbox Pending & Strategy Updates",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
       "targets": [
         {
           "expr": "sum by (service, error_code) (increase(visitor_dlq_messages_total[5m]))",
@@ -103,11 +119,44 @@
       ]
     },
     {
-      "id": 7,
+      "id": 8,
+      "type": "timeseries",
+      "title": "Valkey Memory Usage (Bytes)",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [
+        {
+          "expr": "redis_memory_used_bytes",
+          "legendFormat": "valkey used"
+        },
+        {
+          "expr": "redis_memory_max_bytes",
+          "legendFormat": "valkey max"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Valkey Write Throughput (B/s)",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "Bps" } },
+      "targets": [
+        {
+          "expr": "sum by (target) (rate(visitor_valkey_write_bytes_sum[1m]))",
+          "legendFormat": "valkey bytes/s {{target}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
       "type": "timeseries",
       "title": "JVM Heap Memory Used (Bytes)",
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
       "targets": [
         {
           "expr": "sum by (application) (jvm_memory_used_bytes{area=\"heap\"})",

@@ -6,6 +6,7 @@ import io.webvisitor.controlplane.graph.adapter.persistence.EndpointGraphReposit
 import io.webvisitor.controlplane.outbox.application.OutboxService;
 import io.webvisitor.controlplane.target.adapter.persistence.TargetEntity;
 import io.webvisitor.controlplane.target.adapter.persistence.TargetRepository;
+import io.webvisitor.controlplane.target.application.TargetService;
 import io.webvisitor.contracts.Topics;
 import io.webvisitor.contracts.events.GraphUpdateEvent;
 import org.springframework.stereotype.Service;
@@ -34,7 +35,12 @@ public class GraphService {
 
     @Transactional
     public EndpointGraphEntity createAndActivateGraph(String targetId, Map<String, Object> graphDefinition) {
-        TargetEntity target = targetRepository.findById(targetId)
+        TargetService.validateIdentifier(targetId, "target id");
+        if (graphDefinition == null) {
+            throw new IllegalArgumentException("graph_definition must not be null");
+        }
+        // Acquire PESSIMISTIC_WRITE lock on target row to serialize version bumps & status updates.
+        TargetEntity target = targetRepository.findByIdForUpdate(targetId)
                 .orElseThrow(() -> new ResourceNotFoundException("Target not found: " + targetId));
 
         graphRepository.findByTargetIdAndActiveTrue(targetId).ifPresent(existing -> {

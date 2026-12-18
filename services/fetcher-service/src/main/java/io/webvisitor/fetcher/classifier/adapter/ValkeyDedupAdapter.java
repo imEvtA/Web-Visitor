@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Atomic Lua-script deduplication check on {@code stateValkey}.
@@ -30,8 +31,19 @@ public class ValkeyDedupAdapter implements ValkeyDedupPort {
     }
 
     @Override
+    public boolean isDuplicate(String key, String contentHash) {
+        Objects.requireNonNull(contentHash, "contentHash must not be null");
+        String prev = stateValkeyTemplate.opsForValue().get(key);
+        return contentHash.equals(prev);
+    }
+
+    @Override
     public boolean isChangedAndUpdate(String key, String contentHash, Duration ttl) {
-        Long ttlSeconds = Math.max(1L, ttl.toSeconds());
+        Objects.requireNonNull(contentHash, "contentHash must not be null");
+        if (ttl == null || ttl.toSeconds() <= 0) {
+            throw new IllegalArgumentException("TTL must be >= 1 second, got: " + ttl);
+        }
+        long ttlSeconds = ttl.toSeconds();
         Long result = stateValkeyTemplate.execute(DEDUP_SCRIPT, List.of(key), contentHash, String.valueOf(ttlSeconds));
         return Long.valueOf(1L).equals(result);
     }

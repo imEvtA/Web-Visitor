@@ -13,11 +13,10 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \
     && groupadd -r app && useradd -r -g app app
-COPY --from=builder /workspace/services/parser-service/build/libs/app.jar app.jar
-RUN chown app:app app.jar
+COPY --from=builder --chown=app:app /workspace/services/parser-service/build/libs/app.jar app.jar
 
 USER app:app
 EXPOSE 8083
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0"
 
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar /app/app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

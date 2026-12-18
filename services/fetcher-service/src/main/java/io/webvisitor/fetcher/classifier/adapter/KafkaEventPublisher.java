@@ -1,5 +1,7 @@
 package io.webvisitor.fetcher.classifier.adapter;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.webvisitor.contracts.EventHeaders;
 import io.webvisitor.contracts.Topics;
 import io.webvisitor.contracts.events.DlqEvent;
@@ -22,10 +24,16 @@ public class KafkaEventPublisher implements EventPublisherPort {
 
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
+    private final MeterRegistry meterRegistry;
 
-    public KafkaEventPublisher(KafkaTemplate<String, String> kafkaTemplate, ObjectMapper objectMapper) {
+    public KafkaEventPublisher(
+            KafkaTemplate<String, String> kafkaTemplate,
+            ObjectMapper objectMapper,
+            MeterRegistry meterRegistry
+    ) {
         this.kafkaTemplate = kafkaTemplate;
         this.objectMapper = objectMapper;
+        this.meterRegistry = meterRegistry;
     }
 
     @Override
@@ -36,6 +44,11 @@ public class KafkaEventPublisher implements EventPublisherPort {
     @Override
     public void publishDlq(String key, DlqEvent event) {
         send(Topics.DLQ, key, event.traceId(), event);
+        Counter.builder("visitor_dlq_messages_total")
+                .tag("service", "fetcher-service")
+                .tag("error_code", event.errorCode() != null ? event.errorCode() : "UNKNOWN")
+                .register(meterRegistry)
+                .increment();
     }
 
     private void send(String topic, String key, String traceId, Object payload) {

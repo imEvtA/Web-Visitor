@@ -9,8 +9,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Map;
-
 /**
  * Control endpoints for injecting deterministic faults during Stage 1 acceptance tests.
  */
@@ -40,7 +38,8 @@ public class AdminFaultController {
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, String>> handleInvalidRequest(IllegalArgumentException ex) {
-        return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+    public ResponseEntity<MockTargetController.ErrorResponse> handleInvalidRequest(IllegalArgumentException ex) {
+        String message = ex.getMessage() != null ? ex.getMessage() : "Invalid fault update request";
+        return ResponseEntity.badRequest().body(new MockTargetController.ErrorResponse(message));
     }
 }

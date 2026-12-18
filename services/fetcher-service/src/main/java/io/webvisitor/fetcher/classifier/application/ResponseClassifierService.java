@@ -35,6 +35,7 @@ import io.webvisitor.valkey.ValkeyKeys;
 public class ResponseClassifierService implements ResponseClassifierPort {
 
     private static final Logger log = LoggerFactory.getLogger(ResponseClassifierService.class);
+    private static final int MAX_CHALLENGE_SCAN_BYTES = 64 * 1024;
     private static final List<String> CHALLENGE_MARKERS = List.of(
             "cf-challenge",
             "just a moment...",
@@ -56,6 +57,12 @@ public class ResponseClassifierService implements ResponseClassifierPort {
             @Value("${fetcher.cache.page-ttl-seconds:120}") long pageTtlSeconds,
             @Value("${fetcher.dedup.ttl-seconds:86400}") long dedupTtlSeconds
     ) {
+        if (pageTtlSeconds <= 0) {
+            throw new IllegalArgumentException("fetcher.cache.page-ttl-seconds must be > 0, got: " + pageTtlSeconds);
+        }
+        if (dedupTtlSeconds <= 0) {
+            throw new IllegalArgumentException("fetcher.dedup.ttl-seconds must be > 0, got: " + dedupTtlSeconds);
+        }
         this.valkeyCachePort = valkeyCachePort;
         this.valkeyDedupPort = valkeyDedupPort;
         this.eventPublisherPort = eventPublisherPort;
@@ -94,16 +101,14 @@ public class ResponseClassifierService implements ResponseClassifierPort {
         byte[] rawBody = response.body() != null ? response.body() : new byte[0];
         String contentHash = sha256Hex(rawBody);
 
-        if (dedupEnabled) {
-            String dedupKey = ValkeyKeys.dedupKey(request.targetId(), request.nodeId());
-            if (!valkeyDedupPort.isChangedAndUpdate(dedupKey, contentHash, dedupTtl)) {
-                Counter.builder("visitor_dedup_skipped_total")
-                        .tag("target", request.targetId())
-                        .tag("node", request.nodeId())
-                        .register(meterRegistry)
-                        .increment();
-                return new ClassificationOutcome(ResponseClassification.VALID, false);
-            }
+        String dedupKey = dedupEnabled ? ValkeyKeys.dedupKey(request.targetId(), request.nodeId()) : null;
+        if (dedupEnabled && valkeyDedupPort.isDuplicate(dedupKey, contentHash)) {
+            Counter.builder("visitor_dedup_skipped_total")
+                    .tag("target", request.targetId())
+                    .tag("node", request.nodeId())
+                    .register(meterRegistry)
+                    .increment();
+            return new ClassificationOutcome(ResponseClassification.VALID, false);
         }
 
         CompressionType compression = compressionType != null ? compressionType : CompressionType.NONE;
@@ -126,6 +131,7 @@ public class ResponseClassifierService implements ResponseClassifierPort {
                 request.traceId(),
                 request.targetId(),
                 request.nodeId(),
+                request.url(),
                 Instant.now(),
                 response.statusCode(),
                 response.contentType(),
@@ -134,6 +140,14 @@ public class ResponseClassifierService implements ResponseClassifierPort {
                 contentHash
         );
         eventPublisherPort.publishNewPage(request.targetId() + ":" + request.nodeId(), event);
+
+        if (dedupEnabled) {
+            try {
+                valkeyDedupPort.isChangedAndUpdate(dedupKey, contentHash, dedupTtl);
+            } catch (Exception ex) {
+                log.warn("Failed to commit dedup hash for key {} after publish: {}", dedupKey, ex.getMessage());
+            }
+        }
         return new ClassificationOutcome(ResponseClassification.VALID, true);
     }
 
@@ -158,10 +172,11 @@ public class ResponseClassifierService implements ResponseClassifierPort {
         if (body == null || body.length == 0) {
             return false;
         }
-        if (contentType != null && !contentType.toLowerCase(Locale.ROOT).contains("html")) {
+        if (contentType == null || !contentType.toLowerCase(Locale.ROOT).contains("html")) {
             return false;
         }
-        String text = new String(body, StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+        int scanLen = Math.min(body.length, MAX_CHALLENGE_SCAN_BYTES);
+        String text = new String(body, 0, scanLen, StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
         for (String marker : CHALLENGE_MARKERS) {
             if (text.contains(marker)) {
                 return true;

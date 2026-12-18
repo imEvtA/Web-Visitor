@@ -21,6 +21,9 @@ public class ValkeyCacheAdapter implements ValkeyCachePort {
 
     @Override
     public boolean writeOnce(String key, byte[] payload, Duration ttl) {
+        if (ttl == null || ttl.toSeconds() <= 0) {
+            throw new IllegalArgumentException("TTL must be >= 1 second, got: " + ttl);
+        }
         Boolean ack = cacheValkeyTemplate.opsForValue().setIfAbsent(key, payload, ttl);
         return Boolean.TRUE.equals(ack);
     }

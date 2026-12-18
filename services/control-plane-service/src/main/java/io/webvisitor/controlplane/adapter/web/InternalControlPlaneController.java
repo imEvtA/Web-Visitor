@@ -12,6 +12,8 @@ import io.webvisitor.contracts.enums.TargetStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -108,8 +110,8 @@ public class InternalControlPlaneController {
     }
 
     public record CreateTargetRequest(
-            @NotBlank String id,
-            @NotBlank String name,
+            @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._-]*$") String id,
+            @NotBlank @Size(max = 255) String name,
             TargetStatus status,
             @NotNull Map<String, Object> policy,
             @JsonProperty("output_schema") @NotNull Map<String, Object> outputSchema
@@ -125,9 +127,9 @@ public class InternalControlPlaneController {
     }
 
     public record CreateStrategyRequest(
-            @JsonProperty("node_id") @NotBlank String nodeId,
+            @JsonProperty("node_id") @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._-]*$") String nodeId,
             @JsonProperty("script_body") @NotBlank String scriptBody,
-            @JsonProperty("created_by") String createdBy
+            @JsonProperty("created_by") @Size(max = 32) String createdBy
     ) {
     }
 

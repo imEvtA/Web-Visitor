@@ -2,6 +2,7 @@ package io.webvisitor.parser.orchestrator.application;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import io.webvisitor.contracts.Topics;
 import io.webvisitor.contracts.enums.CompressionType;
 import io.webvisitor.contracts.events.DlqEvent;
@@ -20,9 +21,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
+import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.UnsupportedCharsetException;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class ParserOrchestratorService {
@@ -62,7 +67,23 @@ public class ParserOrchestratorService {
         strategyCache.onStrategyUpdate(event);
     }
 
+    public void onStrategyTombstone(String key) {
+        strategyCache.removeByKey(key);
+    }
+
     public void onNewPage(NewPageEvent pageEvent) {
+        if (pageEvent == null) {
+            throw new IllegalArgumentException("NewPageEvent must not be null");
+        }
+        if (pageEvent.traceId() == null || pageEvent.traceId().isBlank()) {
+            throw new IllegalArgumentException("NewPageEvent.trace_id must not be null or blank");
+        }
+        if (pageEvent.valkeyKey() == null || pageEvent.valkeyKey().isBlank() || !pageEvent.valkeyKey().startsWith("page:")) {
+            throw new IllegalArgumentException("NewPageEvent.valkey_key must be non-blank and start with 'page:'");
+        }
+        if (pageEvent.compression() == null) {
+            throw new IllegalArgumentException("NewPageEvent.compression must not be null");
+        }
         Optional<StrategyCache.CachedStrategy> strategyOpt =
                 strategyCache.getActive(pageEvent.targetId(), pageEvent.nodeId());
         if (strategyOpt.isEmpty()) {
@@ -81,13 +102,11 @@ public class ParserOrchestratorService {
 
         String rawContent;
         try {
-            CompressionType compression = pageEvent.compression() != null
-                    ? pageEvent.compression()
-                    : CompressionType.NONE;
-            byte[] rawBytes = PayloadCompressor.decompress(storedBytesOpt.get(), compression);
-            rawContent = new String(rawBytes, StandardCharsets.UTF_8);
+            byte[] rawBytes = PayloadCompressor.decompress(storedBytesOpt.get(), pageEvent.compression());
+            rawContent = new String(rawBytes, resolveCharset(pageEvent.contentType()));
         } catch (Exception ex) {
-            sendToDlq(pageEvent, "DECOMPRESSION_ERROR", ex.getMessage());
+            String errorMessage = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            sendToDlq(pageEvent, "DECOMPRESSION_ERROR", errorMessage);
             return;
         }
 
@@ -98,11 +117,17 @@ public class ParserOrchestratorService {
                 strategy.scriptBody(),
                 rawContent,
                 pageEvent.contentType(),
-                null,
+                pageEvent.url(),
                 pageEvent.httpStatus()
         ));
 
         if (!vmResult.success()) {
+            Timer.builder("visitor_parse_duration_seconds")
+                    .tag("target", pageEvent.targetId())
+                    .tag("node", pageEvent.nodeId())
+                    .publishPercentileHistogram()
+                    .register(meterRegistry)
+                    .record(vmResult.durationNanos(), TimeUnit.NANOSECONDS);
             String reason = vmResult.errorReason() != null ? vmResult.errorReason() : "unknown";
             Counter.builder("visitor_vm_errors_total")
                     .tag("reason", reason)
@@ -129,6 +154,38 @@ public class ParserOrchestratorService {
                 safeSerialize(pageEvent)
         );
         eventPublisher.publishDlq(pageEvent.targetId() + ":" + pageEvent.nodeId(), dlq);
+    }
+
+    static Charset resolveCharset(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return StandardCharsets.UTF_8;
+        }
+        String[] parts = contentType.split(";");
+        for (int i = 1; i < parts.length; i++) {
+            String param = parts[i].trim();
+            int eq = param.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String name = param.substring(0, eq).trim();
+            if (!"charset".equalsIgnoreCase(name)) {
+                continue;
+            }
+            String value = param.substring(eq + 1).trim();
+            if (value.length() >= 2 && ((value.startsWith("\"") && value.endsWith("\""))
+                    || (value.startsWith("'") && value.endsWith("'")))) {
+                value = value.substring(1, value.length() - 1).trim();
+            }
+            if (value.isEmpty()) {
+                return StandardCharsets.UTF_8;
+            }
+            try {
+                return Charset.forName(value);
+            } catch (IllegalCharsetNameException | UnsupportedCharsetException ex) {
+                return StandardCharsets.UTF_8;
+            }
+        }
+        return StandardCharsets.UTF_8;
     }
 
     private String safeSerialize(NewPageEvent event) {

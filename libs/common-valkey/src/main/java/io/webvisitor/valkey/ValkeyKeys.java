@@ -33,12 +33,26 @@ public final class ValkeyKeys {
                 + ":" + requireSegment(runId, "runId");
     }
 
+    public static String fsmTracesKey(String targetId, String runId) {
+        return "fsm:traces:" + requireSegment(targetId, "targetId")
+                + ":" + requireSegment(runId, "runId");
+    }
+
     private static String requireSegment(String value, String name) {
-        if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(name + " must not be null or blank");
+        if (value == null || value.isEmpty()) {
+            throw new IllegalArgumentException(name + " must not be null or empty");
         }
-        if (value.indexOf(':') >= 0) {
-            throw new IllegalArgumentException(name + " must not contain ':'");
+        for (int i = 0; i < value.length(); ) {
+            int cp = value.codePointAt(i);
+            if (cp == ':') {
+                throw new IllegalArgumentException(name + " must not contain ':'");
+            }
+            if (Character.isWhitespace(cp) || Character.isISOControl(cp)) {
+                throw new IllegalArgumentException(
+                        name + " must not contain whitespace or control characters"
+                );
+            }
+            i += Character.charCount(cp);
         }
         return value;
     }

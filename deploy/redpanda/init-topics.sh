@@ -8,12 +8,12 @@ REPLICATION="${REDPANDA_DEFAULT_REPLICATION:-1}"
 create_topic() {
   local name="$1"
   shift
-  if rpk topic describe "$name" --brokers "$BROKERS" >/dev/null 2>&1; then
+  if rpk topic describe "$name" -X "brokers=$BROKERS" >/dev/null 2>&1; then
     echo "Topic '$name' already exists, skipping."
   else
     echo "Creating topic '$name'..."
     rpk topic create "$name" \
-      --brokers "$BROKERS" \
+      -X "brokers=$BROKERS" \
       --partitions "$PARTITIONS" \
       --replicas "$REPLICATION" \
       "$@"

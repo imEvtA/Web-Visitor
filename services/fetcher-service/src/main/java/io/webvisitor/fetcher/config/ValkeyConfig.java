@@ -6,11 +6,14 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.serializer.RedisSerializer;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
+
+import java.time.Duration;
 
 /**
  * Configures separate logical Valkey clients ({@code cacheValkey} and {@code stateValkey})
@@ -22,17 +25,29 @@ public class ValkeyConfig {
     @Bean(name = "cacheValkeyConnectionFactory")
     public LettuceConnectionFactory cacheValkeyConnectionFactory(
             @Value("${valkey.cache.host:localhost}") String host,
-            @Value("${valkey.cache.port:6379}") int port
+            @Value("${valkey.cache.port:6379}") int port,
+            @Value("${valkey.command-timeout-ms:3000}") long commandTimeoutMs
     ) {
-        return new LettuceConnectionFactory(new RedisStandaloneConfiguration(host, port));
+        return createConnectionFactory(host, port, commandTimeoutMs);
     }
 
     @Bean(name = "stateValkeyConnectionFactory")
     public LettuceConnectionFactory stateValkeyConnectionFactory(
             @Value("${valkey.state.host:localhost}") String host,
-            @Value("${valkey.state.port:6379}") int port
+            @Value("${valkey.state.port:6379}") int port,
+            @Value("${valkey.command-timeout-ms:3000}") long commandTimeoutMs
     ) {
-        return new LettuceConnectionFactory(new RedisStandaloneConfiguration(host, port));
+        return createConnectionFactory(host, port, commandTimeoutMs);
+    }
+
+    private static LettuceConnectionFactory createConnectionFactory(String host, int port, long commandTimeoutMs) {
+        if (commandTimeoutMs <= 0) {
+            throw new IllegalArgumentException("valkey.command-timeout-ms must be > 0, got: " + commandTimeoutMs);
+        }
+        LettuceClientConfiguration clientConfig = LettuceClientConfiguration.builder()
+                .commandTimeout(Duration.ofMillis(commandTimeoutMs))
+                .build();
+        return new LettuceConnectionFactory(new RedisStandaloneConfiguration(host, port), clientConfig);
     }
 
     @Bean(name = "cacheValkeyTemplate")

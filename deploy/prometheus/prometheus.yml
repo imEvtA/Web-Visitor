@@ -20,3 +20,9 @@ scrape_configs:
     static_configs:
       - targets:
           - parser-service:8083
+
+  - job_name: valkey-exporter
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - valkey-exporter:9121

@@ -20,13 +20,35 @@ class ValkeyKeysTest {
         assertEquals("fsm:ticket-concert-1", ValkeyKeys.fsmKey("ticket-concert-1"));
         assertEquals("fsm:colors:ticket-concert-1:run-42", ValkeyKeys.fsmColorsKey("ticket-concert-1", "run-42"));
         assertEquals("fsm:queue:ticket-concert-1:run-42", ValkeyKeys.fsmQueueKey("ticket-concert-1", "run-42"));
+        assertEquals("fsm:traces:ticket-concert-1:run-42", ValkeyKeys.fsmTracesKey("ticket-concert-1", "run-42"));
     }
 
     @Test
-    void rejectsNullBlankOrColonContainingSegments() {
+    void rejectsNullEmptyColonWhitespaceAndControlCharactersInSegments() {
         assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey(null));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey(""));
         assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey("   "));
-        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.dedupKey("bad:target", "node"));
         assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.pageKey("t", "", "trace"));
+
+        // Colon injection across all segment positions
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.dedupKey("bad:target", "node"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.dedupKey("target", "bad:node"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.pageKey("t", "n", "tr:ace"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmColorsKey("t:1", "run-1"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmQueueKey("t1", "run:1"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmTracesKey("t1", "run:1"));
+
+        // Leading, trailing, embedded whitespace
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey(" target"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey("target "));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey("tar get"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey("tar\tget"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey("tar\nget"));
+
+        // ISO control characters
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey("target\u0000"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey("tar\u0007get"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey("tar\u001Fget"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey("tar\u007Fget"));
     }
 }

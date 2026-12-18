@@ -49,17 +49,23 @@ public class FaultState {
             layout = req.layoutVersion();
         }
 
+        if (req.injectStatus() != null) {
+            int s = req.injectStatus();
+            if (s < 200 || s > 599 || s == 204 || s == 205 || s == 304) {
+                throw new IllegalArgumentException(
+                        "Invalid HTTP status: " + s + " (expected 200..599 excluding 204, 205, 304)"
+                );
+            }
+        }
+        if (Boolean.TRUE.equals(req.clearInjectStatus()) && req.injectStatus() != null) {
+            throw new IllegalArgumentException("Cannot specify both clearInjectStatus=true and injectStatus");
+        }
+
         Integer status = prev.injectStatus();
         if (Boolean.TRUE.equals(req.clearInjectStatus())) {
             status = null;
         } else if (req.injectStatus() != null) {
-            if (req.injectStatus() <= 0) {
-                status = null;
-            } else if (req.injectStatus() < 100 || req.injectStatus() > 599) {
-                throw new IllegalArgumentException("Invalid HTTP status: " + req.injectStatus());
-            } else {
-                status = req.injectStatus();
-            }
+            status = req.injectStatus();
         }
 
         String pathPrefix = prev.faultPathPrefix();
@@ -71,7 +77,12 @@ public class FaultState {
 
         long delay = prev.delayMs();
         if (req.delayMs() != null) {
-            delay = Math.max(0L, Math.min(MAX_DELAY_MS, req.delayMs()));
+            if (req.delayMs() < 0L || req.delayMs() > MAX_DELAY_MS) {
+                throw new IllegalArgumentException(
+                        "Invalid delayMs: " + req.delayMs() + " (expected 0.." + MAX_DELAY_MS + ")"
+                );
+            }
+            delay = req.delayMs();
         }
 
         boolean captcha = req.captchaEnabled() != null ? req.captchaEnabled() : prev.captchaEnabled();
@@ -79,7 +90,13 @@ public class FaultState {
                 ? prev.newsRevision() + 1
                 : prev.newsRevision();
         boolean vip = req.vipAvailable() != null ? req.vipAvailable() : prev.vipAvailable();
-        int seats = req.seatsAvailable() != null ? Math.max(0, req.seatsAvailable()) : prev.seatsAvailable();
+        int seats = prev.seatsAvailable();
+        if (req.seatsAvailable() != null) {
+            if (req.seatsAvailable() < 0) {
+                throw new IllegalArgumentException("Invalid seatsAvailable: " + req.seatsAvailable() + " (expected >= 0)");
+            }
+            seats = req.seatsAvailable();
+        }
 
         return new Snapshot(layout, status, pathPrefix, delay, captcha, revision, vip, seats);
     }

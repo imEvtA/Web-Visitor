@@ -49,12 +49,12 @@ public class KafkaParserEventPublisher implements ParserEventPublisherPort {
 
     @Override
     public void publishDlq(String key, DlqEvent event) {
+        send(Topics.DLQ, key, event.traceId(), event);
         Counter.builder("visitor_dlq_messages_total")
                 .tag("service", "parser-service")
                 .tag("error_code", event.errorCode() != null ? event.errorCode() : "UNKNOWN")
                 .register(meterRegistry)
                 .increment();
-        send(Topics.DLQ, key, event.traceId(), event);
     }
 
     private void send(String topic, String key, String traceId, Object payload) {
