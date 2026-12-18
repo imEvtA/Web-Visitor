@@ -18,6 +18,7 @@ web-visitor/
 │   ├── tech-mapping.md                  # Привязка технологий к компонентам
 │   ├── mvp.md                           # Контракты Stage 1 и Definition of Done
 │   ├── stage1-services.md               # Детализация сервисов и связей Stage 1
+│   ├── stage1_5-traversal.md            # Спецификация Stage 1.5 Composable Hybrid Traversal Engine
 │   ├── tasks.md                         # Последовательный трекер задач и статус
 │   ├── future-extensions.md             # Точки масштабирования (разделение Valkey, Go/Rust)
 │   └── repo-structure.md                # Этот документ
@@ -33,6 +34,7 @@ web-visitor/
 │
 ├── libs/                                # Общие переиспользуемые библиотеки (без бизнес-логики сервисов!)
 │   ├── common-contracts/                # DTO событий Redpanda, заголовки, enum-ы опций, JSON-конверты
+│   ├── common-traversal/                # Контракты Stage 1.5, DSL Condition, VisitGuard/TerminalRule, Java Fluent SDK
 │   └── common-valkey/                   # Утилиты сжатия (none/lz4/zstd), генераторы ключей, конфиг cache/state Valkey
 │
 ├── services/                            # Исполняемые Spring Boot сервисы (по одному на контур)
@@ -84,7 +86,7 @@ services/parser-service/
 ## Ключевые архитектурные правила репозитория
 
 1. **Запрет на перекрёстные зависимости между `services/*`:**
-   - Сервисы **никогда** не импортируют классы друг друга. Единственная общая зависимость — `libs/common-contracts` и `libs/common-valkey`.
+   - Сервисы **никогда** не импортируют классы друг друга. Единственные общие зависимости — `libs/common-contracts`, `libs/common-traversal` и `libs/common-valkey`.
    - Это гарантирует, что любой сервис можно вынести в отдельный репозиторий или переписать на другой язык, сохранив только JSON/Kafka/Valkey контракты.
 2. **Владение базой данных (Database-per-Service):**
    - Только `control-plane-service` имеет зависимость от PostgreSQL и Flyway (`src/main/resources/db/migration/`).

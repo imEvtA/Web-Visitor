@@ -1,5 +1,6 @@
 package io.webvisitor.controlplane.graph.application;
 
+import io.webvisitor.controlplane.common.PolicyValidationException;
 import io.webvisitor.controlplane.common.ResourceNotFoundException;
 import io.webvisitor.controlplane.graph.adapter.persistence.EndpointGraphEntity;
 import io.webvisitor.controlplane.graph.adapter.persistence.EndpointGraphRepository;
@@ -9,6 +10,8 @@ import io.webvisitor.controlplane.target.adapter.persistence.TargetRepository;
 import io.webvisitor.controlplane.target.application.TargetService;
 import io.webvisitor.contracts.Topics;
 import io.webvisitor.contracts.events.GraphUpdateEvent;
+import io.webvisitor.traversal.validation.GraphDefinitionValidator;
+import io.webvisitor.traversal.validation.GraphValidationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +25,7 @@ public class GraphService {
     private final TargetRepository targetRepository;
     private final EndpointGraphRepository graphRepository;
     private final OutboxService outboxService;
+    private final GraphDefinitionValidator graphDefinitionValidator = new GraphDefinitionValidator();
 
     public GraphService(
             TargetRepository targetRepository,
@@ -42,6 +46,13 @@ public class GraphService {
         // Acquire PESSIMISTIC_WRITE lock on target row to serialize version bumps & status updates.
         TargetEntity target = targetRepository.findByIdForUpdate(targetId)
                 .orElseThrow(() -> new ResourceNotFoundException("Target not found: " + targetId));
+
+        try {
+            graphDefinitionValidator.validate(graphDefinition, target.getPolicy());
+        } catch (GraphValidationException ex) {
+            String msg = ex.getMessage() != null ? ex.getMessage() : "Invalid graph definition";
+            throw new PolicyValidationException(msg, ex);
+        }
 
         graphRepository.findByTargetIdAndActiveTrue(targetId).ifPresent(existing -> {
             existing.deactivate();

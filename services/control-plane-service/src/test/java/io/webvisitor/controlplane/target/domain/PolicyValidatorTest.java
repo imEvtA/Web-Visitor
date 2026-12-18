@@ -52,7 +52,9 @@ class PolicyValidatorTest {
                         "healing", true,
                         "metrics_rules", List.of("non_empty"),
                         "interval_ms", BigInteger.valueOf(Long.MAX_VALUE),
-                        "run_timeout_ms", (short) 500
+                        "run_timeout_ms", (short) 500,
+                        "max_concurrency", 8,
+                        "task_timeout_ms", 500
                 ),
                 Map.of()
         ));
@@ -150,6 +152,17 @@ class PolicyValidatorTest {
         assertThrows(PolicyValidationException.class, () -> validator.validate(Map.of("interval_ms", BigInteger.ZERO), Map.of()));
         assertThrows(PolicyValidationException.class, () -> validator.validate(
                 Map.of("run_timeout_ms", BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)),
+                Map.of()
+        ));
+        // Stage 1.5 policy options: max_concurrency (1..64) and task_timeout_ms (>= 500, <= run_timeout_ms)
+        assertThrows(PolicyValidationException.class, () -> validator.validate(Map.of("max_concurrency", 0), Map.of()));
+        assertThrows(PolicyValidationException.class, () -> validator.validate(Map.of("max_concurrency", 65), Map.of()));
+        assertThrows(PolicyValidationException.class, () -> validator.validate(Map.of("max_concurrency", 2.5), Map.of()));
+        assertThrows(PolicyValidationException.class, () -> validator.validate(Map.of("max_concurrency", "4"), Map.of()));
+        assertThrows(PolicyValidationException.class, () -> validator.validate(Map.of("task_timeout_ms", 499), Map.of()));
+        assertThrows(PolicyValidationException.class, () -> validator.validate(Map.of("task_timeout_ms", "1000"), Map.of()));
+        assertThrows(PolicyValidationException.class, () -> validator.validate(
+                Map.of("run_timeout_ms", 3000, "task_timeout_ms", 4000),
                 Map.of()
         ));
     }

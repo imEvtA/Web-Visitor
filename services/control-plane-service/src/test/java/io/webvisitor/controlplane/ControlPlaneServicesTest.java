@@ -145,7 +145,7 @@ class ControlPlaneServicesTest {
                 "t1",
                 1,
                 true,
-                Map.of("nodes", List.of("old")),
+                Map.of("nodes", List.of(Map.of("id", "old", "url", "http://mock:8089/old", "root", true))),
                 Instant.now()
         );
         when(targetRepository.findByIdForUpdate("t1")).thenReturn(Optional.of(target));
@@ -153,12 +153,54 @@ class ControlPlaneServicesTest {
         when(graphRepository.findMaxVersionByTargetId("t1")).thenReturn(1);
         when(graphRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        EndpointGraphEntity created = service.createAndActivateGraph("t1", Map.of("nodes", List.of("new")));
+        assertThrows(PolicyValidationException.class, () -> service.createAndActivateGraph(
+                "t1",
+                Map.of(
+                        "nodes", List.of(
+                                Map.of("id", "root", "url", "http://mock:8089/root", "root", true, "terminal", true),
+                                Map.of("id", "child", "url", "http://mock:8089/child")
+                        ),
+                        "transitions", List.of(Map.of("from", "root", "to", "child"))
+                )
+        ));
+
+        EndpointGraphEntity created = service.createAndActivateGraph(
+                "t1",
+                Map.of("nodes", List.of(Map.of("id", "new", "url", "http://mock:8089/new", "root", true)))
+        );
 
         assertFalse(previous.isActive());
         verify(graphRepository).saveAndFlush(previous);
         assertEquals(2, created.getVersion());
         verify(outboxService).enqueue(eq("GRAPH"), eq("t1"), eq(Topics.GRAPH_UPDATES), eq("t1"), any(GraphUpdateEvent.class));
+
+        // Target policy max_concurrency and task_timeout_ms override graph_definition
+        TargetEntity strictPolicyTarget = new TargetEntity(
+                "t-strict",
+                "Strict Policy Target",
+                TargetStatus.ACTIVE,
+                Map.of("validation_mode", "sync", "max_concurrency", 2, "task_timeout_ms", 2_000),
+                Map.of("type", "object"),
+                Instant.now()
+        );
+        when(targetRepository.findByIdForUpdate("t-strict")).thenReturn(Optional.of(strictPolicyTarget));
+        when(graphRepository.findByTargetIdAndActiveTrue("t-strict")).thenReturn(Optional.empty());
+        when(graphRepository.findMaxVersionByTargetId("t-strict")).thenReturn(0);
+
+        assertThrows(PolicyValidationException.class, () -> service.createAndActivateGraph(
+                "t-strict",
+                Map.of(
+                        "max_concurrency", 8,
+                        "nodes", List.of(Map.of("id", "root", "url", "http://mock:8089/root", "root", true, "max_concurrency", 4))
+                )
+        ));
+        assertThrows(PolicyValidationException.class, () -> service.createAndActivateGraph(
+                "t-strict",
+                Map.of(
+                        "task_timeout_ms", 5_000,
+                        "nodes", List.of(Map.of("id", "root", "url", "http://mock:8089/root", "root", true, "timeout_ms", 3_000))
+                )
+        ));
     }
 
     @Test

@@ -41,8 +41,16 @@ public class PolicyValidator {
         validateAllowedEnum(policy, "approval_mode", APPROVAL_MODES);
         validateAllowedEnum(policy, "approval_order", APPROVAL_ORDERS);
         validateAllowedEnum(policy, "target_type", TARGET_TYPES);
-        validateOptionalPositiveNumber(policy, "interval_ms");
-        validateOptionalPositiveNumber(policy, "run_timeout_ms");
+        validateOptionalPositiveIntegral(policy, "interval_ms", 1L, Long.MAX_VALUE);
+        Long runTimeoutMs = validateOptionalPositiveIntegral(policy, "run_timeout_ms", 1L, Long.MAX_VALUE);
+        validateOptionalPositiveIntegral(policy, "max_concurrency", 1L, 64L);
+        Long taskTimeoutMs = validateOptionalPositiveIntegral(policy, "task_timeout_ms", 500L, Long.MAX_VALUE);
+        if (taskTimeoutMs != null && runTimeoutMs != null && taskTimeoutMs > runTimeoutMs) {
+            throw new PolicyValidationException(
+                    "Incompatible options: task_timeout_ms (" + taskTimeoutMs
+                            + ") cannot exceed run_timeout_ms (" + runTimeoutMs + ")"
+            );
+        }
 
         boolean dedup = requireOptionalBoolean(policy, "dedup");
         boolean healing = requireOptionalBoolean(policy, "healing");
@@ -107,26 +115,30 @@ public class PolicyValidator {
         return b;
     }
 
-    private static void validateOptionalPositiveNumber(Map<String, Object> policy, String key) {
+    private static Long validateOptionalPositiveIntegral(Map<String, Object> policy, String key, long min, long max) {
         Object raw = policy.get(key);
         if (raw == null) {
-            return;
+            return null;
         }
-        boolean valid = switch (raw) {
-            case Byte b -> b > 0;
-            case Short s -> s > 0;
-            case Integer i -> i > 0;
-            case Long l -> l > 0;
-            case BigInteger bi -> bi.compareTo(BigInteger.ONE) >= 0
-                    && bi.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) <= 0;
-            default -> false;
+        Long value = switch (raw) {
+            case Byte b -> b.longValue();
+            case Short s -> s.longValue();
+            case Integer i -> i.longValue();
+            case Long l -> l;
+            case BigInteger bi -> {
+                if (bi.compareTo(BigInteger.valueOf(min)) < 0 || bi.compareTo(BigInteger.valueOf(max)) > 0) {
+                    yield null;
+                }
+                yield bi.longValueExact();
+            }
+            default -> null;
         };
-        if (!valid) {
+        if (value == null || value < min || value > max) {
             throw new PolicyValidationException(
-                    "Invalid value for '" + key + "': expected positive integer in [1, "
-                            + Long.MAX_VALUE + "], got " + raw
+                    "Invalid value for '" + key + "': expected integer in [" + min + ", " + max + "], got " + raw
             );
         }
+        return value;
     }
 
     private static String asString(Object value) {

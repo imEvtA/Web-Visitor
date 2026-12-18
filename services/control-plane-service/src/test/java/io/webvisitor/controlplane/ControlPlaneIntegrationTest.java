@@ -139,7 +139,7 @@ class ControlPlaneIntegrationTest {
                         .content("""
                                 {
                                   "graph_definition": {
-                                    "nodes": [{"id": "events-html", "url": "http://mock:8089/events"}]
+                                    "nodes": [{"id": "events-html", "url": "http://mock:8089/events", "root": true}]
                                   }
                                 }
                                 """))
@@ -153,7 +153,7 @@ class ControlPlaneIntegrationTest {
                                 {
                                   "graph_definition": {
                                     "nodes": [
-                                      {"id": "events-html", "url": "http://mock:8089/events"},
+                                      {"id": "events-html", "url": "http://mock:8089/events", "root": true},
                                       {"id": "seats-api", "url": "http://mock:8089/api/events/evt-101/seats", "priority": 100}
                                     ]
                                   }
@@ -164,6 +164,54 @@ class ControlPlaneIntegrationTest {
                 .andExpect(jsonPath("$.is_active").value(true));
 
         assertEquals(2, graphRepository.findByTargetIdAndActiveTrue("ticket-sniper-1").orElseThrow().getVersion());
+
+        // 3b. Reject invalid Stage 1.5 graph (terminal node with outgoing transition)
+        mockMvc.perform(post("/internal/v1/targets/ticket-sniper-1/graphs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "graph_definition": {
+                                    "nodes": [
+                                      {"id": "root", "url": "https://example.org/root", "root": true, "terminal": true},
+                                      {"id": "child", "url": "https://example.org/child"}
+                                    ],
+                                    "transitions": [{"from": "root", "to": "child"}]
+                                  }
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").exists());
+
+        // 3c. Accept valid Stage 1.5 graph -> v3
+        mockMvc.perform(post("/internal/v1/targets/ticket-sniper-1/graphs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "graph_definition": {
+                                    "frontier_mode": "BFS",
+                                    "visited_policy": "PER_REQUEST",
+                                    "guards": [{"type": "origin_scope", "same_origin_as_root": true}],
+                                    "nodes": [
+                                      {"id": "catalog", "url": "http://mock:8089/catalog", "root": true},
+                                      {"id": "item-detail", "url": "http://mock:8089/items/{itemId}", "terminal": true}
+                                    ],
+                                    "combinators": [
+                                      {
+                                        "type": "FAN_OUT",
+                                        "from": "catalog",
+                                        "to": "item-detail",
+                                        "items_key": "items",
+                                        "item_field_map": {"itemId": "id"}
+                                      }
+                                    ]
+                                  }
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.version").value(3))
+                .andExpect(jsonPath("$.is_active").value(true));
+
+        assertEquals(3, graphRepository.findByTargetIdAndActiveTrue("ticket-sniper-1").orElseThrow().getVersion());
 
         // 4. Upload strategy v1 and v2 -> verify only v2 is ACTIVE
         mockMvc.perform(post("/internal/v1/targets/ticket-sniper-1/strategies")
@@ -234,12 +282,18 @@ class ControlPlaneIntegrationTest {
 
         // 7. Publish all pending outbox events to Redpanda
         int published = outboxPublisher.publishPendingBatch();
-        assertEquals(6, published);
+        assertEquals(7, published);
         assertEquals(0, outboxEventRepository.countByStatus(OutboxEventEntity.STATUS_PENDING));
 
         // 8. Consume from Redpanda and verify payloads & headers
-        List<ConsumerRecord<String, String>> graphRecords = pollTopic(Topics.GRAPH_UPDATES, 3);
+        List<ConsumerRecord<String, String>> graphRecords = pollTopic(Topics.GRAPH_UPDATES, 4);
         List<ConsumerRecord<String, String>> strategyRecords = pollTopic(Topics.STRATEGY_UPDATES, 3);
+
+        GraphUpdateEvent stage15GraphEvent = objectMapper.readValue(graphRecords.get(2).value(), GraphUpdateEvent.class);
+        assertEquals(3, stage15GraphEvent.graphVersion());
+        assertEquals("BFS", stage15GraphEvent.graphDefinition().get("frontier_mode"));
+        assertEquals("PER_REQUEST", stage15GraphEvent.graphDefinition().get("visited_policy"));
+        assertTrue(stage15GraphEvent.graphDefinition().containsKey("combinators"));
 
         ConsumerRecord<String, String> lastGraph = graphRecords.getLast();
         assertNotNull(lastGraph.headers().lastHeader(EventHeaders.TRACE_ID));
