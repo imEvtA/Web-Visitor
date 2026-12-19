@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GraalJsNavigatorRunnerTest {
 
-    private final GraalJsNavigatorRunner runner = new GraalJsNavigatorRunner(50_000L, 10_000L, 250L);
+    private final GraalJsNavigatorRunner runner = new GraalJsNavigatorRunner();
 
     @AfterEach
     void tearDown() {

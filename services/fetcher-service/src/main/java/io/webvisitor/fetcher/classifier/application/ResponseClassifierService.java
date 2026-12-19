@@ -77,16 +77,6 @@ public class ResponseClassifierService implements ResponseClassifierPort {
             FetchRequest request,
             FetchResponse response,
             boolean dedupEnabled,
-            CompressionType compressionType
-    ) {
-        return classifyAndHandle(request, response, dedupEnabled, compressionType, null, Set.of());
-    }
-
-    @Override
-    public ClassificationOutcome classifyAndHandle(
-            FetchRequest request,
-            FetchResponse response,
-            boolean dedupEnabled,
             CompressionType compressionType,
             String requestHash,
             Set<Integer> allowedHttpStatuses
@@ -167,10 +157,6 @@ public class ResponseClassifierService implements ResponseClassifierPort {
             }
         }
         return new ClassificationOutcome(ResponseClassification.VALID, true);
-    }
-
-    public static ResponseClassification classify(FetchResponse response) {
-        return classify(response, Set.of());
     }
 
     public static ResponseClassification classify(FetchResponse response, Set<Integer> allowedHttpStatuses) {

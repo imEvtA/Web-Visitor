@@ -19,6 +19,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -32,35 +33,43 @@ import static org.mockito.Mockito.when;
 
 class ResponseClassifierServiceTest {
 
+    private static FetchRequest req(String targetId, String nodeId, String traceId, String url) {
+        return new FetchRequest(targetId, nodeId, traceId, url, "GET", Map.of(), 1000, null, null, null, false);
+    }
+
+    private static FetchResponse resp(int status, String contentType, byte[] body, long latencyMs, String error) {
+        return new FetchResponse(status, contentType, body, latencyMs, error, null, null, null);
+    }
+
     @Test
     void classifiesValidBlockedAndTransientResponses() {
         assertEquals(
                 ResponseClassification.VALID,
-                ResponseClassifierService.classify(new FetchResponse(200, "application/json", "{}".getBytes(), 10, null))
+                ResponseClassifierService.classify(resp(200, "application/json", "{}".getBytes(), 10, null), Set.of())
         );
         assertEquals(
                 ResponseClassification.BLOCKED,
-                ResponseClassifierService.classify(new FetchResponse(429, "text/plain", new byte[0], 10, null))
+                ResponseClassifierService.classify(resp(429, "text/plain", new byte[0], 10, null), Set.of())
         );
         assertEquals(
                 ResponseClassification.BLOCKED,
-                ResponseClassifierService.classify(new FetchResponse(403, "text/html", new byte[0], 10, null))
+                ResponseClassifierService.classify(resp(403, "text/html", new byte[0], 10, null), Set.of())
         );
         assertEquals(
                 ResponseClassification.BLOCKED,
-                ResponseClassifierService.classify(new FetchResponse(
+                ResponseClassifierService.classify(resp(
                         200, "text/html;charset=UTF-8",
                         "<html><div class=\"cf-challenge\">Verify you are human</div></html>".getBytes(StandardCharsets.UTF_8),
                         10, null
-                ))
+                ), Set.of())
         );
         assertEquals(
                 ResponseClassification.TRANSIENT_ERROR,
-                ResponseClassifierService.classify(new FetchResponse(503, "text/plain", new byte[0], 10, null))
+                ResponseClassifierService.classify(resp(503, "text/plain", new byte[0], 10, null), Set.of())
         );
         assertEquals(
                 ResponseClassification.TRANSIENT_ERROR,
-                ResponseClassifierService.classify(new FetchResponse(0, null, new byte[0], 50, "Connection refused"))
+                ResponseClassifierService.classify(resp(0, null, new byte[0], 50, "Connection refused"), Set.of())
         );
     }
 
@@ -75,13 +84,13 @@ class ResponseClassifierServiceTest {
                 cachePort, dedupPort, publisherPort, meterRegistry, 120, 86400
         );
 
-        FetchRequest request = new FetchRequest("t1", "news", "trace-1", "http://mock/news", "GET", Map.of(), 1000);
+        FetchRequest request = req("t1", "news", "trace-1", "http://mock/news");
         byte[] rawHtml = ("<ul>" + "<li>news item</li>".repeat(20) + "</ul>").getBytes(StandardCharsets.UTF_8);
-        FetchResponse response = new FetchResponse(200, "text/html", rawHtml, 12, null);
+        FetchResponse response = resp(200, "text/html", rawHtml, 12, null);
 
         // 1. Dedup unchanged -> skips cache write and event publish
         when(dedupPort.isDuplicate(eq("dedup:t1:news"), any())).thenReturn(true);
-        var dedupSkipped = service.classifyAndHandle(request, response, true, CompressionType.LZ4);
+        var dedupSkipped = service.classifyAndHandle(request, response, true, CompressionType.LZ4, null, Set.of());
         assertEquals(ResponseClassification.VALID, dedupSkipped.classification());
         assertEquals(false, dedupSkipped.dispatchedToParser());
         verify(cachePort, never()).writeOnce(any(), any(), any());
@@ -93,7 +102,7 @@ class ResponseClassifierServiceTest {
         when(dedupPort.isDuplicate(eq("dedup:t1:news"), any())).thenReturn(false);
         when(cachePort.writeOnce(eq("page:t1:news:trace-1"), any(), eq(Duration.ofSeconds(120))))
                 .thenReturn(false);
-        assertEquals(false, service.classifyAndHandle(request, response, true, CompressionType.LZ4).dispatchedToParser());
+        assertEquals(false, service.classifyAndHandle(request, response, true, CompressionType.LZ4, null, Set.of()).dispatchedToParser());
         verify(publisherPort, never()).publishNewPage(any(), any());
         verify(dedupPort, never()).isChangedAndUpdate(any(), any(), any());
 
@@ -102,7 +111,7 @@ class ResponseClassifierServiceTest {
                 .thenReturn(true);
         when(dedupPort.isChangedAndUpdate(eq("dedup:t1:news"), any(), eq(Duration.ofSeconds(86400))))
                 .thenReturn(true);
-        assertEquals(true, service.classifyAndHandle(request, response, true, CompressionType.LZ4).dispatchedToParser());
+        assertEquals(true, service.classifyAndHandle(request, response, true, CompressionType.LZ4, null, Set.of()).dispatchedToParser());
 
         var order = org.mockito.Mockito.inOrder(cachePort, publisherPort, dedupPort);
         order.verify(cachePort).writeOnce(eq("page:t1:news:trace-1"), any(), eq(Duration.ofSeconds(120)));
@@ -143,26 +152,26 @@ class ResponseClassifierServiceTest {
         org.mockito.Mockito.doThrow(new IllegalStateException("Kafka timeout"))
                 .when(publisherPort).publishNewPage(any(), any());
 
-        FetchRequest request = new FetchRequest("t1", "news", "trace-2", "http://mock/news", "GET", Map.of(), 1000);
-        FetchResponse response = new FetchResponse(200, "text/html", "<html>fresh</html>".getBytes(StandardCharsets.UTF_8), 5, null);
+        FetchRequest request = req("t1", "news", "trace-2", "http://mock/news");
+        FetchResponse response = resp(200, "text/html", "<html>fresh</html>".getBytes(StandardCharsets.UTF_8), 5, null);
 
         org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalStateException.class,
-                () -> service.classifyAndHandle(request, response, true, CompressionType.NONE)
+                () -> service.classifyAndHandle(request, response, true, CompressionType.NONE, null, Set.of())
         );
         verify(dedupPort, never()).isChangedAndUpdate(any(), any(), any());
     }
 
     @Test
     void doesNotScanNullContentTypeAsHtmlChallenge() {
-        FetchResponse response = new FetchResponse(
+        FetchResponse response = resp(
                 200,
                 null,
                 "verify you are human".getBytes(StandardCharsets.UTF_8),
                 5,
                 null
         );
-        assertEquals(ResponseClassification.VALID, ResponseClassifierService.classify(response));
+        assertEquals(ResponseClassification.VALID, ResponseClassifierService.classify(response, Set.of()));
     }
 
     @Test

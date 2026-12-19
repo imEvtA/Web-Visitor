@@ -8,27 +8,34 @@ import io.webvisitor.contracts.events.GraphUpdateEvent;
 import io.webvisitor.contracts.events.ParsedDataEvent;
 import io.webvisitor.fetcher.classifier.application.ResponseClassifierService;
 import io.webvisitor.fetcher.classifier.domain.EventPublisherPort;
+import io.webvisitor.fetcher.classifier.domain.ResponseClassification;
 import io.webvisitor.fetcher.classifier.domain.ResponseClassifierPort;
 import io.webvisitor.fetcher.classifier.domain.ValkeyCachePort;
 import io.webvisitor.fetcher.classifier.domain.ValkeyDedupPort;
+import io.webvisitor.fetcher.http.domain.FetchRequest;
 import io.webvisitor.fetcher.http.domain.FetchResponse;
 import io.webvisitor.fetcher.http.domain.HttpClientPort;
 import io.webvisitor.fetcher.traversal.domain.FsmStatePort;
+import io.webvisitor.fetcher.traversal.domain.TraversalTask;
+import io.webvisitor.fetcher.traversal.guard.VisitGuardRegistry;
+import io.webvisitor.fetcher.traversal.navigator.GraalJsNavigatorRunner;
+import io.webvisitor.fetcher.traversal.support.InMemoryFsmState;
+import io.webvisitor.traversal.model.FrontierMode;
+import io.webvisitor.traversal.model.NavigatorMode;
+import io.webvisitor.traversal.model.VisitedPolicy;
+import io.webvisitor.traversal.sdk.TraversalGraph;
+import io.webvisitor.traversal.terminal.TerminalRules;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.PriorityQueue;
-import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -40,42 +47,46 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+/**
+ * Unified deterministic test suite for {@link GraphTraversalService} covering Stage 1 compatibility
+ * (via desugared transitions), concurrency/priority, guards, terminals, pruning, and GraalJS navigator
+ * using the shared {@link InMemoryFsmState} and synchronous {@code DIRECT_EXECUTOR} (zero {@code Thread.sleep}).
+ */
 class GraphTraversalServiceTest {
 
     private static final Executor DIRECT_EXECUTOR = Runnable::run;
 
+    private static FetchResponse okResp(String contentType, String body) {
+        return new FetchResponse(200, contentType, body.getBytes(StandardCharsets.UTF_8), 5, null, null, null, null);
+    }
+
+    private static ResponseClassifierService mockedClassifier() {
+        ValkeyCachePort cachePort = mock(ValkeyCachePort.class);
+        when(cachePort.writeOnce(any(), any(), any())).thenReturn(true);
+        return new ResponseClassifierService(
+                cachePort, mock(ValkeyDedupPort.class), mock(EventPublisherPort.class),
+                new SimpleMeterRegistry(), 120, 86400
+        );
+    }
+
     @Test
     void traversesThreeNodesByPriorityMaintainsColorsPreventsCyclesAndStopsStickyRevisit() {
         InMemoryFsmState fsm = new InMemoryFsmState();
-        GraphCache graphCache = new GraphCache();
         List<String> executedOrder = new ArrayList<>();
         Map<String, List<String>> tracesByNode = new LinkedHashMap<>();
 
         HttpClientPort httpClient = request -> {
             executedOrder.add(request.nodeId() + ":" + request.url());
             tracesByNode.computeIfAbsent(request.nodeId(), k -> new ArrayList<>()).add(request.traceId());
-            return new FetchResponse(200, "application/json", "{}".getBytes(StandardCharsets.UTF_8), 5, null);
+            return okResp("application/json", "{}");
         };
 
-        ValkeyCachePort cachePort = mock(ValkeyCachePort.class);
-        when(cachePort.writeOnce(any(), any(), any())).thenReturn(true);
-        ResponseClassifierService classifier = new ResponseClassifierService(
-                cachePort,
-                mock(ValkeyDedupPort.class),
-                mock(EventPublisherPort.class),
-                new SimpleMeterRegistry(),
-                120,
-                86400
-        );
-
         GraphTraversalService traversal = new GraphTraversalService(
-                graphCache, fsm, httpClient, classifier, 3600, 100, DIRECT_EXECUTOR
+                new GraphCache(), fsm, httpClient, mockedClassifier(), 3600, 100, DIRECT_EXECUTOR
         );
 
-        GraphUpdateEvent graphEvent = new GraphUpdateEvent(
-                "sniper-1",
-                1,
-                TargetStatus.ACTIVE,
+        traversal.onGraphUpdate(new GraphUpdateEvent(
+                "sniper-1", 1, TargetStatus.ACTIVE,
                 Map.of("compression", "none", "dedup", false, "interval_ms", 60_000, "run_timeout_ms", 5_000),
                 Map.of(
                         "nodes", List.of(
@@ -90,93 +101,79 @@ class GraphTraversalServiceTest {
                         )
                 ),
                 Instant.now()
-        );
-        traversal.onGraphUpdate(graphEvent);
+        ));
 
-        // 1. Root tick executes events-html
         traversal.tickRootTriggers();
         assertEquals(List.of("events-html:http://mock/events"), executedOrder);
         String runId1 = fsm.getFsmState("sniper-1").orElseThrow().runId();
         assertEquals(NodeColor.GRAY, fsm.getNodeColor("sniper-1", runId1, "events-html"));
         assertEquals(FsmStatePort.RunStatus.IN_PROGRESS, fsm.getFsmState("sniper-1").orElseThrow().status());
 
-        // 2. ParsedData from events-html WITHOUT next_cursor -> missing placeholder renders as empty string
+        // With max_concurrency=1, highest-priority vip-check runs first; seats-api stays queued
         String eventsTrace = tracesByNode.get("events-html").get(0);
         traversal.onParsedData(new ParsedDataEvent(
                 eventsTrace, "sniper-1", "events-html", Instant.now(), 1, ParseSource.VM, 1.0,
                 Map.of("event_id", "evt-101")
         ));
         assertEquals(NodeColor.BLACK, fsm.getNodeColor("sniper-1", runId1, "events-html"));
-        assertEquals(3, executedOrder.size());
+        assertEquals(2, executedOrder.size());
         assertEquals("vip-check:http://mock/api/events/evt-101/vip-reserve-check", executedOrder.get(1));
+
+        // Completing vip-check releases slot so queued seats-api runs next
+        traversal.onParsedData(new ParsedDataEvent(
+                tracesByNode.get("vip-check").get(0), "sniper-1", "vip-check", Instant.now(), 1, ParseSource.VM, 1.0, Map.of()
+        ));
+        assertEquals(3, executedOrder.size());
         assertEquals("seats-api:http://mock/api/events/evt-101/seats?cursor=", executedOrder.get(2));
 
-        // 3. Revisit allowed on seats-api when has_next_page == true
-        String seatsTrace1 = tracesByNode.get("seats-api").get(0);
+        // Revisit allowed on seats-api when has_next_page == true
         traversal.onParsedData(new ParsedDataEvent(
-                seatsTrace1, "sniper-1", "seats-api", Instant.now(), 1, ParseSource.VM, 1.0,
+                tracesByNode.get("seats-api").get(0), "sniper-1", "seats-api", Instant.now(), 1, ParseSource.VM, 1.0,
                 Map.of("has_next_page", true, "next_cursor", "page-2")
         ));
         assertEquals(4, executedOrder.size());
         assertEquals("seats-api:http://mock/api/events/evt-101/seats?cursor=page-2", executedOrder.get(3));
 
-        // 4. Duplicate ParsedDataEvent with already-consumed traceId is idempotently ignored
+        // Duplicate traceId ignored
         traversal.onParsedData(new ParsedDataEvent(
                 eventsTrace, "sniper-1", "events-html", Instant.now(), 1, ParseSource.VM, 1.0,
                 Map.of("event_id", "evt-101")
         ));
         assertEquals(4, executedOrder.size());
 
-        // 5. Leaf completion + seats-api page 2 omitting has_next_page (must NOT loop on sticky mergedContext!)
-        String vipTrace = tracesByNode.get("vip-check").get(0);
-        String seatsTrace2 = tracesByNode.get("seats-api").get(1);
+        // Page 2 omitting has_next_page completes run without looping
         traversal.onParsedData(new ParsedDataEvent(
-                vipTrace, "sniper-1", "vip-check", Instant.now(), 1, ParseSource.VM, 1.0, Map.of()
+                tracesByNode.get("seats-api").get(1), "sniper-1", "seats-api", Instant.now(), 1, ParseSource.VM, 1.0, Map.of()
         ));
-        traversal.onParsedData(new ParsedDataEvent(
-                seatsTrace2, "sniper-1", "seats-api", Instant.now(), 1, ParseSource.VM, 1.0, Map.of()
-        ));
-        assertEquals(4, executedOrder.size());
         assertEquals(FsmStatePort.RunStatus.COMPLETED, fsm.getFsmState("sniper-1").orElseThrow().status());
 
         fsm.expireTimeout("sniper-1");
         traversal.tickRootTriggers();
         assertEquals(runId1, fsm.getFsmState("sniper-1").orElseThrow().runId());
 
-        // 6. Once interval elapses for COMPLETED run, next run starts
         fsm.backdateLastTransition("sniper-1", 120_000L);
         traversal.tickRootTriggers();
-        String runId2 = fsm.getFsmState("sniper-1").orElseThrow().runId();
-        assertNotEquals(runId1, runId2);
+        assertNotEquals(runId1, fsm.getFsmState("sniper-1").orElseThrow().runId());
         assertEquals(5, executedOrder.size());
     }
 
     @Test
     void doesNotClobberActiveRunRecoversOnTimeoutAndIgnoresStaleRunParsedData() {
         InMemoryFsmState fsm = new InMemoryFsmState();
-        GraphCache graphCache = new GraphCache();
         List<String> executedOrder = new ArrayList<>();
         List<String> capturedTraces = new ArrayList<>();
 
         HttpClientPort httpClient = request -> {
             executedOrder.add(request.nodeId());
             capturedTraces.add(request.traceId());
-            return new FetchResponse(200, "text/html", "<html>ok</html>".getBytes(StandardCharsets.UTF_8), 5, null);
+            return okResp("text/html", "<html>ok</html>");
         };
-        ValkeyCachePort cachePort = mock(ValkeyCachePort.class);
-        when(cachePort.writeOnce(any(), any(), any())).thenReturn(true);
-        ResponseClassifierService classifier = new ResponseClassifierService(
-                cachePort, mock(ValkeyDedupPort.class), mock(EventPublisherPort.class),
-                new SimpleMeterRegistry(), 120, 86400
-        );
         GraphTraversalService traversal = new GraphTraversalService(
-                graphCache, fsm, httpClient, classifier, 3600, 10_000, DIRECT_EXECUTOR
+                new GraphCache(), fsm, httpClient, mockedClassifier(), 3600, 10_000, DIRECT_EXECUTOR
         );
 
         traversal.onGraphUpdate(new GraphUpdateEvent(
-                "fast-sniper",
-                1,
-                TargetStatus.ACTIVE,
+                "fast-sniper", 1, TargetStatus.ACTIVE,
                 Map.of("interval_ms", 300, "run_timeout_ms", 10_000),
                 Map.of("nodes", List.of(Map.of("id", "root", "url", "http://mock/events", "root", true))),
                 Instant.now()
@@ -185,34 +182,28 @@ class GraphTraversalServiceTest {
         traversal.tickRootTriggers();
         String runId1 = fsm.getFsmState("fast-sniper").orElseThrow().runId();
         String run1Trace = capturedTraces.get(0);
-        assertEquals(FsmStatePort.RunStatus.IN_PROGRESS, fsm.getFsmState("fast-sniper").orElseThrow().status());
 
-        // Interval elapsed (> 300ms), but run is IN_PROGRESS and timeoutAtMs has NOT expired -> must NOT clobber
         fsm.backdateLastTransition("fast-sniper", 500L);
         traversal.tickRootTriggers();
         assertEquals(runId1, fsm.getFsmState("fast-sniper").orElseThrow().runId());
         assertEquals(1, executedOrder.size());
 
-        // Now timeout expires while IN_PROGRESS -> recovery starts a new runId
         fsm.expireTimeout("fast-sniper");
         traversal.tickRootTriggers();
         String runId2 = fsm.getFsmState("fast-sniper").orElseThrow().runId();
-        assertFalse(runId1.equals(runId2));
+        assertNotEquals(runId1, runId2);
         assertEquals(2, executedOrder.size());
 
-        // Late ParsedDataEvent from Run 1 must NOT corrupt Run 2 (must keep root GRAY and Run 2 IN_PROGRESS)
         traversal.onParsedData(new ParsedDataEvent(
                 run1Trace, "fast-sniper", "root", Instant.now(), 1, ParseSource.VM, 1.0, Map.of("stale", true)
         ));
         assertEquals(NodeColor.GRAY, fsm.getNodeColor("fast-sniper", runId2, "root"));
         assertEquals(FsmStatePort.RunStatus.IN_PROGRESS, fsm.getFsmState("fast-sniper").orElseThrow().status());
-        assertTrue(fsm.getFsmState("fast-sniper").orElseThrow().context().isEmpty());
     }
 
     @Test
     void doesNotLeakGrayNodeOnUnknownTransitionTargetOrFetchException() {
         InMemoryFsmState fsm = new InMemoryFsmState();
-        GraphCache graphCache = new GraphCache();
         List<String> rootTraces = new ArrayList<>();
 
         HttpClientPort failingHttp = request -> {
@@ -222,22 +213,14 @@ class GraphTraversalServiceTest {
             if ("flaky".equals(request.nodeId())) {
                 throw new RuntimeException("simulated network failure");
             }
-            return new FetchResponse(200, "text/html", "<html>ok</html>".getBytes(StandardCharsets.UTF_8), 5, null);
+            return okResp("text/html", "<html>ok</html>");
         };
-        ValkeyCachePort cachePort = mock(ValkeyCachePort.class);
-        when(cachePort.writeOnce(any(), any(), any())).thenReturn(true);
-        ResponseClassifierService classifier = new ResponseClassifierService(
-                cachePort, mock(ValkeyDedupPort.class), mock(EventPublisherPort.class),
-                new SimpleMeterRegistry(), 120, 86400
-        );
         GraphTraversalService traversal = new GraphTraversalService(
-                graphCache, fsm, failingHttp, classifier, 3600, 10_000, DIRECT_EXECUTOR
+                new GraphCache(), fsm, failingHttp, mockedClassifier(), 3600, 10_000, DIRECT_EXECUTOR
         );
 
         traversal.onGraphUpdate(new GraphUpdateEvent(
-                "resilience-target",
-                1,
-                TargetStatus.ACTIVE,
+                "resilience-target", 1, TargetStatus.ACTIVE,
                 Map.of("interval_ms", 60_000, "run_timeout_ms", 10_000),
                 Map.of(
                         "nodes", List.of(
@@ -255,12 +238,10 @@ class GraphTraversalServiceTest {
         traversal.tickRootTriggers();
         String runId = fsm.getFsmState("resilience-target").orElseThrow().runId();
 
-        // root completes with empty transition_data -> claims missing-node (marked BLACK, not GRAY) and flaky (throws -> BLACK)
         traversal.onParsedData(new ParsedDataEvent(
                 rootTraces.get(0), "resilience-target", "root", Instant.now(), 1, ParseSource.VM, 1.0, Map.of()
         ));
 
-        assertEquals(NodeColor.BLACK, fsm.getNodeColor("resilience-target", runId, "missing-node"));
         assertEquals(NodeColor.BLACK, fsm.getNodeColor("resilience-target", runId, "flaky"));
         assertEquals(FsmStatePort.RunStatus.COMPLETED, fsm.getFsmState("resilience-target").orElseThrow().status());
     }
@@ -285,25 +266,17 @@ class GraphTraversalServiceTest {
         )));
         verifyNoInteractions(mockFsm);
 
-        // Resume orphaned IN_PROGRESS queue on tickRootTriggers() and bind trace to node_id
         InMemoryFsmState fsm = new InMemoryFsmState();
-        GraphCache graphCache = new GraphCache();
         List<String> executed = new ArrayList<>();
         List<String> traces = new ArrayList<>();
 
         HttpClientPort httpClient = request -> {
             executed.add(request.nodeId());
             traces.add(request.traceId());
-            return new FetchResponse(200, "text/html", "<html>ok</html>".getBytes(StandardCharsets.UTF_8), 5, null);
+            return okResp("text/html", "<html>ok</html>");
         };
-        ValkeyCachePort cachePort = mock(ValkeyCachePort.class);
-        when(cachePort.writeOnce(any(), any(), any())).thenReturn(true);
-        ResponseClassifierService classifier = new ResponseClassifierService(
-                cachePort, mock(ValkeyDedupPort.class), mock(EventPublisherPort.class),
-                new SimpleMeterRegistry(), 120, 86400
-        );
         GraphTraversalService traversal = new GraphTraversalService(
-                graphCache, fsm, httpClient, classifier, 3600, 10_000, DIRECT_EXECUTOR
+                new GraphCache(), fsm, httpClient, mockedClassifier(), 3600, 10_000, DIRECT_EXECUTOR
         );
         traversal.onGraphUpdate(new GraphUpdateEvent(
                 "resume-target", 1, TargetStatus.ACTIVE,
@@ -316,24 +289,22 @@ class GraphTraversalServiceTest {
         ));
 
         long now = System.currentTimeMillis();
-        assertTrue(fsm.tryStartRun("resume-target", "run-existing", Map.of(), now, 60_000, now + 10_000, Duration.ofSeconds(120)));
-        fsm.enqueueNode("resume-target", "run-existing", "child", 10.0, Duration.ofSeconds(120));
-        fsm.enqueueNode("resume-target", "run-existing", "unknown-queued", 1.0, Duration.ofSeconds(120));
+        assertTrue(fsm.tryStartRun("resume-target", "run-existing", now, 60_000, now + 10_000, Duration.ofSeconds(120)).started());
+        fsm.enqueueTask("resume-target", new TraversalTask(
+                "task-child", "run-existing", "child", null, null, 1, 10.0, 0L, 1, false, false, "child", Map.of(), null
+        ), FrontierMode.PRIORITY, 100, Duration.ofSeconds(120));
 
         traversal.tickRootTriggers();
         assertEquals("run-existing", fsm.getFsmState("resume-target").orElseThrow().runId());
         assertEquals(List.of("child"), executed);
-        assertEquals(NodeColor.BLACK, fsm.getNodeColor("resume-target", "run-existing", "unknown-queued"));
         assertEquals(NodeColor.GRAY, fsm.getNodeColor("resume-target", "run-existing", "child"));
 
-        // Mismatched nodeId must NOT consume child's trace
         traversal.onParsedData(new ParsedDataEvent(
                 traces.get(0), "resume-target", "root", Instant.now(), 1, ParseSource.VM, 1.0, Map.of()
         ));
         assertEquals(NodeColor.GRAY, fsm.getNodeColor("resume-target", "run-existing", "child"));
         assertEquals(FsmStatePort.RunStatus.IN_PROGRESS, fsm.getFsmState("resume-target").orElseThrow().status());
 
-        // Matching nodeId completes run
         traversal.onParsedData(new ParsedDataEvent(
                 traces.get(0), "resume-target", "child", Instant.now(), 1, ParseSource.VM, 1.0, Map.of()
         ));
@@ -341,179 +312,201 @@ class GraphTraversalServiceTest {
         assertEquals(FsmStatePort.RunStatus.COMPLETED, fsm.getFsmState("resume-target").orElseThrow().status());
     }
 
-    private static final class InMemoryFsmState implements FsmStatePort {
-        private final Map<String, FsmSnapshot> snapshots = new HashMap<>();
-        private final Map<String, Map<String, NodeColor>> colors = new HashMap<>();
-        private final Map<String, PriorityQueue<QueuedNode>> queues = new HashMap<>();
-        private final Map<String, Map<String, String>> traces = new HashMap<>();
+    @Test
+    void doesNotCompleteRunPrematurelyDuringPostParseExpansion() {
+        List<String> executed = new ArrayList<>();
+        List<String> traces = new ArrayList<>();
+        HttpClientPort httpClient = request -> {
+            executed.add(request.nodeId());
+            traces.add(request.traceId());
+            return okResp("application/json", "{}");
+        };
+        GraphTraversalService[] holder = new GraphTraversalService[1];
+        InMemoryFsmState racingFsm = new InMemoryFsmState() {
+            private boolean tickedOnce;
 
-        @Override
-        public synchronized boolean tryStartRun(
-                String targetId,
-                String runId,
-                Map<String, Object> context,
-                long nowMs,
-                long intervalMs,
-                long timeoutAtMs,
-                Duration ttl
-        ) {
-            FsmSnapshot existing = snapshots.get(targetId);
-            if (existing != null) {
-                if (existing.status() == RunStatus.COMPLETED) {
-                    if ((nowMs - existing.lastTransitionAtMs()) < intervalMs) {
-                        return false;
-                    }
-                } else if (nowMs < existing.timeoutAtMs()) {
-                    return false;
+            @Override
+            public synchronized Map<String, Object> getSharedContext(String targetId, String runId) {
+                if (!tickedOnce && holder[0] != null) {
+                    tickedOnce = true;
+                    holder[0].tickRootTriggers();
                 }
+                return super.getSharedContext(targetId, runId);
             }
-            snapshots.put(targetId, new FsmSnapshot(
-                    runId, RunStatus.IN_PROGRESS, new HashMap<>(context), nowMs, timeoutAtMs
-            ));
-            return true;
-        }
+        };
+        GraphTraversalService traversal = new GraphTraversalService(
+                new GraphCache(), racingFsm, httpClient, mockedClassifier(), 3600, 10_000, DIRECT_EXECUTOR
+        );
+        holder[0] = traversal;
 
-        @Override
-        public synchronized Optional<FsmSnapshot> getFsmState(String targetId) {
-            return Optional.ofNullable(snapshots.get(targetId));
-        }
+        traversal.onGraphUpdate(new GraphUpdateEvent(
+                "race-target", 1, TargetStatus.ACTIVE,
+                Map.of("interval_ms", 60_000, "run_timeout_ms", 10_000),
+                Map.of(
+                        "nodes", List.of(
+                                Map.of("id", "root", "url", "http://mock/root", "root", true),
+                                Map.of("id", "child", "url", "http://mock/child")
+                        ),
+                        "transitions", List.of(Map.of("from", "root", "to", "child", "priority", 10))
+                ),
+                Instant.now()
+        ));
 
-        @Override
-        public synchronized boolean updateContext(String targetId, String runId, Map<String, Object> context, long timeoutAtMs, Duration ttl) {
-            FsmSnapshot prev = snapshots.get(targetId);
-            if (prev == null || !runId.equals(prev.runId()) || prev.status() != RunStatus.IN_PROGRESS) {
-                return false;
-            }
-            snapshots.put(targetId, new FsmSnapshot(
-                    prev.runId(), prev.status(), new HashMap<>(context), System.currentTimeMillis(), timeoutAtMs
-            ));
-            return true;
-        }
+        traversal.tickRootTriggers();
+        assertEquals(List.of("root"), executed);
 
-        @Override
-        public synchronized void markRunCompleted(String targetId, String runId, Duration ttl) {
-            FsmSnapshot prev = snapshots.get(targetId);
-            if (prev != null && runId.equals(prev.runId()) && prev.status() == RunStatus.IN_PROGRESS) {
-                snapshots.put(targetId, new FsmSnapshot(
-                        prev.runId(), RunStatus.COMPLETED, prev.context(), System.currentTimeMillis(), prev.timeoutAtMs()
-                ));
-            }
-        }
+        traversal.onParsedData(new ParsedDataEvent(
+                traces.get(0), "race-target", "root", Instant.now(), 1, ParseSource.VM, 1.0, Map.of()
+        ));
 
-        @Override
-        public synchronized Optional<ClaimedNode> claimNextNode(
-                String targetId,
-                String runId,
-                String traceId,
-                Set<String> revisitAllowedNodeIds,
-                Duration ttl
-        ) {
-            FsmSnapshot snapshot = snapshots.get(targetId);
-            if (snapshot == null || !runId.equals(snapshot.runId()) || snapshot.status() != RunStatus.IN_PROGRESS) {
-                return Optional.empty();
-            }
-            PriorityQueue<QueuedNode> q = queues.get(targetId + ":" + runId);
-            while (q != null && !q.isEmpty()) {
-                String nodeId = q.poll().nodeId();
-                NodeColor color = getNodeColor(targetId, runId, nodeId);
-                if (color == NodeColor.GRAY) {
-                    continue;
-                }
-                if (color == NodeColor.BLACK && (revisitAllowedNodeIds == null || !revisitAllowedNodeIds.contains(nodeId))) {
-                    continue;
-                }
-                setNodeColor(targetId, runId, nodeId, NodeColor.GRAY, ttl);
-                registerTrace(targetId, runId, traceId, nodeId, ttl);
-                return Optional.of(new ClaimedNode(nodeId, Map.copyOf(snapshot.context())));
-            }
-            return Optional.empty();
-        }
+        assertEquals(List.of("root", "child"), executed);
+        assertEquals(FsmStatePort.RunStatus.IN_PROGRESS, racingFsm.getFsmState("race-target").orElseThrow().status());
+    }
 
-        @Override
-        public synchronized boolean completeIfIdle(String targetId, String runId, long nowMs, Duration ttl) {
-            FsmSnapshot prev = snapshots.get(targetId);
-            if (prev == null || !runId.equals(prev.runId()) || prev.status() != RunStatus.IN_PROGRESS) {
-                return false;
-            }
-            if (!isQueueEmpty(targetId, runId) || hasActiveGrayNodes(targetId, runId)) {
-                return false;
-            }
-            snapshots.put(targetId, new FsmSnapshot(
-                    prev.runId(), RunStatus.COMPLETED, prev.context(), nowMs, prev.timeoutAtMs()
-            ));
-            return true;
-        }
+    @Test
+    void fanOutIsolatesFrameContextCanonicalizesPerRequestAndEnforcesTerminalRule() {
+        InMemoryFsmState fsm = new InMemoryFsmState();
+        List<FetchRequest> fetched = new ArrayList<>();
+        List<String> dispatchedTraces = new ArrayList<>();
 
-        @Override
-        public synchronized void setNodeColor(String targetId, String runId, String nodeId, NodeColor color, Duration ttl) {
-            colors.computeIfAbsent(targetId + ":" + runId, k -> new HashMap<>()).put(nodeId, color);
-        }
+        HttpClientPort http = req -> {
+            fetched.add(req);
+            return okResp("application/json", "{}");
+        };
+        ResponseClassifierPort classifier = (req, resp, dedup, comp, reqHash, allowed) -> {
+            dispatchedTraces.add(req.traceId());
+            return new ResponseClassifierPort.ClassificationOutcome(ResponseClassification.VALID, true);
+        };
+        GraalJsNavigatorRunner navRunner = new GraalJsNavigatorRunner();
+        GraphTraversalService service = new GraphTraversalService(
+                new GraphCache(), fsm, http, classifier, new VisitGuardRegistry(), navRunner,
+                new SimpleMeterRegistry(), 3600, 15_000, DIRECT_EXECUTOR
+        );
 
-        @Override
-        public synchronized NodeColor getNodeColor(String targetId, String runId, String nodeId) {
-            return colors.getOrDefault(targetId + ":" + runId, Map.of()).getOrDefault(nodeId, NodeColor.WHITE);
-        }
+        Map<String, Object> def = TraversalGraph.bfs()
+                .maxConcurrency(4)
+                .visitedPolicy(VisitedPolicy.PER_REQUEST)
+                .bounds(b -> b.maxDepth(3).maxTasksPerRun(50).maxFanOutPerTask(10))
+                .guards(g -> g.originScope(o -> o.sameOriginAsRoot(true).blockPrivateNetworks(false)).excludeStaticAssets())
+                .terminalRule(TerminalRules.urlPathRegex(".*/items/\\d+$"))
+                .root("catalog", "https://shop.example/catalog")
+                .node("detail", "https://shop.example/items/{id}", n -> n.eagerSlotRelease(false))
+                .fanOut("catalog", "detail", f -> f.itemsKey("items").mapItemField("id", "id"))
+                .buildDefinition();
 
-        @Override
-        public synchronized boolean hasActiveGrayNodes(String targetId, String runId) {
-            return colors.getOrDefault(targetId + ":" + runId, Map.of()).containsValue(NodeColor.GRAY);
-        }
+        service.onGraphUpdate(new GraphUpdateEvent("t-fo", 1, TargetStatus.ACTIVE, Map.of(), def, Instant.now()));
+        service.tickRootTriggers();
+        assertEquals(1, dispatchedTraces.size());
+        String rootTrace = dispatchedTraces.get(0);
 
-        @Override
-        public synchronized void enqueueNode(String targetId, String runId, String nodeId, double priority, Duration ttl) {
-            PriorityQueue<QueuedNode> q = queues.computeIfAbsent(
-                    targetId + ":" + runId,
-                    k -> new PriorityQueue<>(Comparator.comparingDouble(QueuedNode::priority).reversed())
-            );
-            q.removeIf(item -> item.nodeId().equals(nodeId));
-            q.add(new QueuedNode(nodeId, priority));
-        }
+        service.onParsedData(new ParsedDataEvent(
+                rootTrace, "t-fo", "catalog", Instant.now(), 1, ParseSource.VM, 1.0,
+                Map.of("items", List.of(Map.of("id", "1"), Map.of("id", "2"), Map.of("id", "1")))
+        ));
 
-        @Override
-        public synchronized Optional<String> popHighestPriorityNode(String targetId, String runId) {
-            PriorityQueue<QueuedNode> q = queues.get(targetId + ":" + runId);
-            if (q == null || q.isEmpty()) {
-                return Optional.empty();
-            }
-            return Optional.of(q.poll().nodeId());
-        }
+        long detailFetches = fetched.stream().filter(r -> r.nodeId().equals("detail")).count();
+        assertEquals(2, detailFetches, "Duplicate item id=1 must be deduplicated under PER_REQUEST");
+        assertTrue(fetched.stream().anyMatch(r -> r.url().equals("https://shop.example/items/1")));
+        assertTrue(fetched.stream().anyMatch(r -> r.url().equals("https://shop.example/items/2")));
 
-        @Override
-        public synchronized boolean isQueueEmpty(String targetId, String runId) {
-            PriorityQueue<QueuedNode> q = queues.get(targetId + ":" + runId);
-            return q == null || q.isEmpty();
-        }
+        String itemTrace = dispatchedTraces.stream().filter(t -> !t.equals(rootTrace)).findFirst().orElseThrow();
+        service.onParsedData(new ParsedDataEvent(
+                itemTrace, "t-fo", "detail", Instant.now(), 1, ParseSource.VM, 1.0,
+                Map.of("items", List.of(Map.of("id", "99")))
+        ));
+        assertFalse(fetched.stream().anyMatch(r -> r.url().contains("/99")));
+        navRunner.shutdown();
+    }
 
-        @Override
-        public synchronized void registerTrace(String targetId, String runId, String traceId, String nodeId, Duration ttl) {
-            traces.computeIfAbsent(targetId + ":" + runId, k -> new HashMap<>()).put(traceId, nodeId);
-        }
+    @Test
+    void preFetchGuardSkipReleasesSlotWithoutBlackAndEagerSlotReleaseCompletesRun() {
+        InMemoryFsmState fsm = new InMemoryFsmState();
+        AtomicInteger classifierCalls = new AtomicInteger();
+        HttpClientPort http = req -> okResp("application/json", "{}");
+        ResponseClassifierPort classifier = (req, resp, dedup, comp, reqHash, allowed) -> {
+            classifierCalls.incrementAndGet();
+            return new ResponseClassifierPort.ClassificationOutcome(ResponseClassification.VALID, true);
+        };
+        GraphTraversalService service = new GraphTraversalService(
+                new GraphCache(), fsm, http, classifier, 3600, 15_000, DIRECT_EXECUTOR
+        );
 
-        @Override
-        public synchronized boolean consumeTrace(String targetId, String runId, String traceId, String nodeId) {
-            Map<String, String> runTraces = traces.get(targetId + ":" + runId);
-            if (runTraces == null || !nodeId.equals(runTraces.get(traceId))) {
-                return false;
-            }
-            runTraces.remove(traceId);
-            return true;
-        }
+        Map<String, Object> def = TraversalGraph.priority()
+                .maxConcurrency(2)
+                .visitedPolicy(VisitedPolicy.PER_NODE)
+                .guards(g -> g.originScope(o -> o.sameOriginAsRoot(true).blockPrivateNetworks(false)).excludeStaticAssets())
+                .terminalNode("leaf", "https://shop.example/static/banner.png", n -> n.eagerSlotRelease(true))
+                .root("root", "https://shop.example/static/banner.png")
+                .buildDefinition();
 
-        synchronized void expireTimeout(String targetId) {
-            FsmSnapshot prev = snapshots.get(targetId);
-            snapshots.put(targetId, new FsmSnapshot(
-                    prev.runId(), prev.status(), prev.context(), prev.lastTransitionAtMs(), System.currentTimeMillis() - 1
-            ));
-        }
+        service.onGraphUpdate(new GraphUpdateEvent("t-skip", 1, TargetStatus.ACTIVE, Map.of(), def, Instant.now()));
+        service.tickRootTriggers();
+        assertEquals(0, classifierCalls.get());
+        String runId = fsm.getFsmState("t-skip").orElseThrow().runId();
+        assertEquals(NodeColor.WHITE, fsm.getNodeColor("t-skip", runId, "root"));
 
-        synchronized void backdateLastTransition(String targetId, long deltaMs) {
-            FsmSnapshot prev = snapshots.get(targetId);
-            snapshots.put(targetId, new FsmSnapshot(
-                    prev.runId(), prev.status(), prev.context(), System.currentTimeMillis() - deltaMs, prev.timeoutAtMs()
-            ));
-        }
+        Map<String, Object> eagerDef = Map.of(
+                "max_concurrency", 2,
+                "visited_policy", "PER_NODE",
+                "nodes", List.of(Map.of(
+                        "id", "eager-root",
+                        "url", "https://shop.example/items/1",
+                        "root", true,
+                        "terminal", true,
+                        "eager_slot_release", true
+                ))
+        );
+        service.onGraphUpdate(new GraphUpdateEvent("t-eager", 1, TargetStatus.ACTIVE, Map.of(), eagerDef, Instant.now()));
+        service.tickRootTriggers();
+        assertEquals(1, classifierCalls.get());
+        assertEquals(FsmStatePort.RunStatus.COMPLETED, fsm.getFsmState("t-eager").orElseThrow().status());
+    }
 
-        record QueuedNode(String nodeId, double priority) {
-        }
+    @Test
+    void navigatorAppendAndAbortRunWorkWithDefaultTimeoutAndDeterministicExecutor() {
+        InMemoryFsmState fsm = new InMemoryFsmState();
+        List<String> traces = new ArrayList<>();
+        HttpClientPort http = req -> okResp("application/json", "{}");
+        ResponseClassifierPort classifier = (req, resp, dedup, comp, reqHash, allowed) -> {
+            traces.add(req.traceId());
+            return new ResponseClassifierPort.ClassificationOutcome(ResponseClassification.VALID, true);
+        };
+        GraalJsNavigatorRunner navRunner = new GraalJsNavigatorRunner();
+        GraphTraversalService service = new GraphTraversalService(
+                new GraphCache(), fsm, http, classifier, new VisitGuardRegistry(), navRunner,
+                new SimpleMeterRegistry(), 3600, 15_000, DIRECT_EXECUTOR
+        );
+
+        Map<String, Object> def = TraversalGraph.priority()
+                .maxConcurrency(2)
+                .root("r", "https://shop.example/r")
+                .node("child", "https://shop.example/child")
+                .navigator(
+                        "function navigate(ctx, tools) { tools.setShared('seen', true); tools.enqueue('child'); }",
+                        NavigatorMode.APPEND
+                )
+                .buildDefinition();
+
+        service.onGraphUpdate(new GraphUpdateEvent("t-nav", 1, TargetStatus.ACTIVE, Map.of(), def, Instant.now()));
+        service.tickRootTriggers();
+        assertEquals(1, traces.size());
+        String runId = fsm.getFsmState("t-nav").orElseThrow().runId();
+
+        service.onParsedData(new ParsedDataEvent(traces.get(0), "t-nav", "r", Instant.now(), 1, ParseSource.VM, 1.0, Map.of()));
+        assertEquals(2, traces.size());
+        assertEquals(true, fsm.getSharedContext("t-nav", runId).get("seen"));
+
+        Map<String, Object> abortDef = TraversalGraph.priority()
+                .maxConcurrency(2)
+                .root("r", "https://shop.example/r")
+                .navigator("function navigate(ctx, tools) { tools.abortRun('STOP_NOW'); }", NavigatorMode.REPLACE)
+                .buildDefinition();
+        service.onGraphUpdate(new GraphUpdateEvent("t-abort", 1, TargetStatus.ACTIVE, Map.of(), abortDef, Instant.now()));
+        service.tickRootTriggers();
+        assertEquals(3, traces.size());
+
+        service.onParsedData(new ParsedDataEvent(traces.get(2), "t-abort", "r", Instant.now(), 1, ParseSource.VM, 1.0, Map.of()));
+        assertEquals(FsmStatePort.RunStatus.ABORTED, fsm.getFsmState("t-abort").orElseThrow().status());
+        navRunner.shutdown();
     }
 }

@@ -32,6 +32,10 @@ class JavaHttpEngineTest {
         }
     }
 
+    private static FetchRequest req(String targetId, String nodeId, String traceId, String url, String method, Map<String, String> headers, long timeoutMs) {
+        return new FetchRequest(targetId, nodeId, traceId, url, method, headers, timeoutMs, null, null, null, false);
+    }
+
     @Test
     void executesGetWithCustomHeadersAndRendersUrlTemplate() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -60,7 +64,7 @@ class JavaHttpEngineTest {
 
         int port = server.getAddress().getPort();
         try (JavaHttpEngine engine = new JavaHttpEngine()) {
-            FetchResponse ok = engine.execute(new FetchRequest(
+            FetchResponse ok = engine.execute(req(
                     "t1", "seats", "trace-1",
                     "http://127.0.0.1:" + port + "/api/events/evt-101/seats",
                     "GET",
@@ -71,7 +75,7 @@ class JavaHttpEngineTest {
             assertNull(ok.networkError());
             assertEquals("{\"header\":\"sniper\"}", new String(ok.body(), StandardCharsets.UTF_8));
 
-            FetchResponse timedOut = engine.execute(new FetchRequest(
+            FetchResponse timedOut = engine.execute(req(
                     "t1", "slow", "trace-2",
                     "http://127.0.0.1:" + port + "/slow",
                     "GET",
@@ -81,7 +85,7 @@ class JavaHttpEngineTest {
             assertEquals(0, timedOut.statusCode());
             assertNotNull(timedOut.networkError());
 
-            FetchResponse badUrl = engine.execute(new FetchRequest(
+            FetchResponse badUrl = engine.execute(req(
                     "t1", "bad", "trace-3",
                     "http://not valid url",
                     "GET",
@@ -91,7 +95,7 @@ class JavaHttpEngineTest {
             assertEquals(0, badUrl.statusCode());
             assertTrue(badUrl.networkError() != null && !badUrl.networkError().isBlank());
 
-            FetchResponse badScheme = engine.execute(new FetchRequest(
+            FetchResponse badScheme = engine.execute(req(
                     "t1", "file", "trace-4",
                     "file:///etc/passwd",
                     "GET",
@@ -136,7 +140,7 @@ class JavaHttpEngineTest {
 
         int port = server.getAddress().getPort();
         try (JavaHttpEngine engine = new JavaHttpEngine(64, 3, false)) {
-            FetchResponse followed = engine.execute(new FetchRequest(
+            FetchResponse followed = engine.execute(req(
                     "t1", "r1", "tr-1",
                     "http://127.0.0.1:" + port + "/same-origin-redirect",
                     "GET", Map.of(), 2000
@@ -144,7 +148,7 @@ class JavaHttpEngineTest {
             assertEquals(200, followed.statusCode());
             assertEquals("reached", new String(followed.body(), StandardCharsets.UTF_8));
 
-            FetchResponse blocked = engine.execute(new FetchRequest(
+            FetchResponse blocked = engine.execute(req(
                     "t1", "r2", "tr-2",
                     "http://127.0.0.1:" + port + "/ssrf-redirect",
                     "GET", Map.of(), 2000
@@ -152,7 +156,7 @@ class JavaHttpEngineTest {
             assertEquals(0, blocked.statusCode());
             assertTrue(blocked.networkError().contains("Cross-origin redirect blocked"));
 
-            FetchResponse tooBig = engine.execute(new FetchRequest(
+            FetchResponse tooBig = engine.execute(req(
                     "t1", "r3", "tr-3",
                     "http://127.0.0.1:" + port + "/oversized",
                     "GET", Map.of(), 2000
@@ -229,13 +233,13 @@ class JavaHttpEngineTest {
             assertEquals(0, nullReq.statusCode());
             assertTrue(nullReq.networkError() != null && !nullReq.networkError().isBlank());
 
-            FetchResponse blankUrl = engine.execute(new FetchRequest(
+            FetchResponse blankUrl = engine.execute(req(
                     "t1", "n1", "tr", "   ", "GET", Map.of(), 500
             ));
             assertEquals(0, blankUrl.statusCode());
             assertTrue(blankUrl.networkError() != null && !blankUrl.networkError().isBlank());
 
-            FetchResponse slowloris = engine.execute(new FetchRequest(
+            FetchResponse slowloris = engine.execute(req(
                     "t1", "slowloris", "tr-slow",
                     "http://127.0.0.1:" + port + "/slowloris",
                     "GET", Map.of(), 80
@@ -243,7 +247,7 @@ class JavaHttpEngineTest {
             assertEquals(0, slowloris.statusCode());
             assertTrue(slowloris.networkError() != null && !slowloris.networkError().isBlank());
 
-            FetchResponse chunkedTooBig = engine.execute(new FetchRequest(
+            FetchResponse chunkedTooBig = engine.execute(req(
                     "t1", "chunked", "tr-chunk",
                     "http://127.0.0.1:" + port + "/chunked-oversized",
                     "GET", Map.of(), 2000
@@ -251,7 +255,7 @@ class JavaHttpEngineTest {
             assertEquals(0, chunkedTooBig.statusCode());
             assertTrue(chunkedTooBig.networkError().contains("maxResponseBytes"));
 
-            FetchResponse expiredAcrossRedirect = engine.execute(new FetchRequest(
+            FetchResponse expiredAcrossRedirect = engine.execute(req(
                     "t1", "hop", "tr-hop",
                     "http://127.0.0.1:" + port + "/hop1",
                     "GET", Map.of(), 45
@@ -296,7 +300,7 @@ class JavaHttpEngineTest {
             int firstPort = server.getAddress().getPort();
 
             try (JavaHttpEngine engine = new JavaHttpEngine(1024, 3, true)) {
-                FetchResponse response = engine.execute(new FetchRequest(
+                FetchResponse response = engine.execute(req(
                         "t1", "redir", "tr-cred",
                         "http://127.0.0.1:" + firstPort + "/redir",
                         "GET",

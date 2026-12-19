@@ -48,6 +48,10 @@ fetcher:
     ttl-seconds: ${FETCHER_DEDUP_TTL_SECONDS:86400}
   fsm:
     ttl-seconds: ${FETCHER_FSM_TTL_SECONDS:3600}
+  vm:
+    navigator-statement-limit: ${FETCHER_VM_NAVIGATOR_STATEMENT_LIMIT:50000}
+    guard-statement-limit: ${FETCHER_VM_GUARD_STATEMENT_LIMIT:10000}
+    timeout-ms: ${FETCHER_VM_TIMEOUT_MS:500}
 
 management:
   endpoints:

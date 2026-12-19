@@ -19,8 +19,6 @@ class ValkeyKeysTest {
         );
         assertEquals("fsm:ticket-concert-1", ValkeyKeys.fsmKey("ticket-concert-1"));
         assertEquals("fsm:colors:ticket-concert-1:run-42", ValkeyKeys.fsmColorsKey("ticket-concert-1", "run-42"));
-        assertEquals("fsm:queue:ticket-concert-1:run-42", ValkeyKeys.fsmQueueKey("ticket-concert-1", "run-42"));
-        assertEquals("fsm:traces:ticket-concert-1:run-42", ValkeyKeys.fsmTracesKey("ticket-concert-1", "run-42"));
         assertEquals("dedup:t1:n1:abc123", ValkeyKeys.dedupKey("t1", "n1", "abc123"));
         assertEquals("fsm:shared:t1:r1", ValkeyKeys.fsmSharedKey("t1", "r1"));
         assertEquals("fsm:tasks:t1:r1", ValkeyKeys.fsmTasksKey("t1", "r1"));
@@ -45,8 +43,8 @@ class ValkeyKeysTest {
         assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.dedupKey("target", "bad:node"));
         assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.pageKey("t", "n", "tr:ace"));
         assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmColorsKey("t:1", "run-1"));
-        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmQueueKey("t1", "run:1"));
-        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmTracesKey("t1", "run:1"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmNodeQueueKey("t1", "run:1", "n1"));
+        assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmInflightKey("t1", "run:1"));
 
         // Leading, trailing, embedded whitespace
         assertThrows(IllegalArgumentException.class, () -> ValkeyKeys.fsmKey(" target"));

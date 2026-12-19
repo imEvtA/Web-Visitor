@@ -96,7 +96,7 @@ public class GraalJsNavigatorRunner {
     public GraalJsNavigatorRunner(
             @org.springframework.beans.factory.annotation.Value("${fetcher.vm.navigator-statement-limit:50000}") long navigatorStatementLimit,
             @org.springframework.beans.factory.annotation.Value("${fetcher.vm.guard-statement-limit:10000}") long guardStatementLimit,
-            @org.springframework.beans.factory.annotation.Value("${fetcher.vm.timeout-ms:50}") long timeoutMs
+            @org.springframework.beans.factory.annotation.Value("${fetcher.vm.timeout-ms:500}") long timeoutMs
     ) {
         if (navigatorStatementLimit <= 0 || guardStatementLimit <= 0 || timeoutMs <= 0) {
             throw new IllegalArgumentException("GraalJS navigator VM limits must be > 0");
@@ -107,7 +107,7 @@ public class GraalJsNavigatorRunner {
     }
 
     public GraalJsNavigatorRunner() {
-        this(50_000L, 10_000L, 50L);
+        this(50_000L, 10_000L, 500L);
     }
 
     public boolean isEngineInitialized() {

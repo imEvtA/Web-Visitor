@@ -54,11 +54,6 @@ public final class ValkeyKeys {
                 + ":" + requireSegment(runId, "runId");
     }
 
-    public static String fsmQueueKey(String targetId, String runId) {
-        return "fsm:queue:" + requireSegment(targetId, "targetId")
-                + ":" + requireSegment(runId, "runId");
-    }
-
     public static String fsmNodeQueueKey(String targetId, String runId, String nodeId) {
         return "fsm:queue:" + requireSegment(targetId, "targetId")
                 + ":" + requireSegment(runId, "runId")
@@ -84,11 +79,6 @@ public final class ValkeyKeys {
         return "fsm:children:" + requireSegment(targetId, "targetId")
                 + ":" + requireSegment(runId, "runId")
                 + ":" + requireSegment(parentTaskId, "parentTaskId");
-    }
-
-    public static String fsmTracesKey(String targetId, String runId) {
-        return "fsm:traces:" + requireSegment(targetId, "targetId")
-                + ":" + requireSegment(runId, "runId");
     }
 
     private static String requireSegment(String value, String name) {

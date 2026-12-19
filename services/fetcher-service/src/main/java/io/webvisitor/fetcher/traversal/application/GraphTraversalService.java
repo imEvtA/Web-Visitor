@@ -54,10 +54,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Orchestrates both Stage 1 flat-context 3-color FSM traversal and Stage 1.5 hybrid stackframe traversal
- * (parallel {@code max_concurrency}, {@code PRIORITY}/{@code BFS}/{@code DFS}, {@code PER_NODE}/{@code PER_REQUEST},
- * stage-partitioned {@code VisitGuard}, {@code TerminalRule}, {@code GraphPruning}, Layer-1 combinators,
- * and Layer-2 {@code GraalJS} navigator).
+ * Orchestrates hybrid stackframe graph traversal (parallel
+ * {@code max_concurrency}, {@code PRIORITY}/{@code BFS}/{@code DFS},
+ * {@code PER_NODE}/{@code PER_REQUEST}, stage-partitioned {@code VisitGuard},
+ * {@code TerminalRule}, {@code GraphPruning}, Layer-1 combinators including
+ * desugared Stage 1 {@code transitions}, and Layer-2 {@code GraalJS}
+ * navigator).
  */
 @Service
 public class GraphTraversalService {
@@ -79,7 +81,6 @@ public class GraphTraversalService {
     private final GraalJsNavigatorRunner navigatorRunner;
 
     private final ConcurrentHashMap<String, ReentrantLock> targetLocks = new ConcurrentHashMap<>();
-    private final Set<String> activeDrains = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, AtomicInteger> activeWorkersByRun = new ConcurrentHashMap<>();
     private final Set<String> abortedRuns = ConcurrentHashMap.newKeySet();
 
@@ -157,6 +158,33 @@ public class GraphTraversalService {
         );
     }
 
+    GraphTraversalService(
+            GraphCache graphCache,
+            FsmStatePort fsmStatePort,
+            HttpClientPort httpClientPort,
+            ResponseClassifierPort responseClassifierPort,
+            VisitGuardRegistry guardRegistry,
+            GraalJsNavigatorRunner navigatorRunner,
+            MeterRegistry meterRegistry,
+            long fsmTtlSeconds,
+            long defaultRunTimeoutMs,
+            Executor drainExecutor
+    ) {
+        this(
+                graphCache,
+                fsmStatePort,
+                httpClientPort,
+                responseClassifierPort,
+                fsmTtlSeconds,
+                defaultRunTimeoutMs,
+                drainExecutor,
+                false,
+                guardRegistry != null ? guardRegistry : new VisitGuardRegistry(),
+                navigatorRunner != null ? navigatorRunner : new GraalJsNavigatorRunner(),
+                meterRegistry != null ? meterRegistry : new SimpleMeterRegistry()
+        );
+    }
+
     private GraphTraversalService(
             GraphCache graphCache,
             FsmStatePort fsmStatePort,
@@ -214,63 +242,11 @@ public class GraphTraversalService {
             if (config.targetStatus() != TargetStatus.ACTIVE) {
                 continue;
             }
-            if (config.hasStage15Features()) {
-                tickRootStage15(config);
-            } else {
-                tickRootLegacy(config);
-            }
+            tickRoot(config);
         }
     }
 
-    private void tickRootLegacy(GraphConfig config) {
-        List<GraphConfig.NodeSpec> roots = config.rootNodes();
-        if (roots.isEmpty()) {
-            return;
-        }
-        long now = System.currentTimeMillis();
-        try {
-            String runIdToDrain = null;
-            Duration runTtl = effectiveRunTtl(config);
-            Duration stateTtl = effectiveStateTtl(config);
-            ReentrantLock lock = lockFor(config.targetId());
-            lock.lock();
-            try {
-                String candidateRunId = UuidV7.randomUuidString();
-                boolean started = fsmStatePort.tryStartRun(
-                        config.targetId(),
-                        candidateRunId,
-                        Map.of(),
-                        now,
-                        config.defaultIntervalMs(),
-                        now + config.runTimeoutMs(),
-                        stateTtl
-                );
-                if (started) {
-                    runIdToDrain = candidateRunId;
-                    for (GraphConfig.NodeSpec root : roots) {
-                        fsmStatePort.setNodeColor(config.targetId(), runIdToDrain, root.id(), NodeColor.WHITE, runTtl);
-                        fsmStatePort.enqueueNode(config.targetId(), runIdToDrain, root.id(), root.priority(), runTtl);
-                    }
-                } else {
-                    Optional<FsmStatePort.FsmSnapshot> existing = fsmStatePort.getFsmState(config.targetId());
-                    if (existing.isPresent()
-                            && existing.get().status() == FsmStatePort.RunStatus.IN_PROGRESS
-                            && !fsmStatePort.isQueueEmpty(config.targetId(), existing.get().runId())) {
-                        runIdToDrain = existing.get().runId();
-                    }
-                }
-            } finally {
-                lock.unlock();
-            }
-            if (runIdToDrain != null) {
-                dispatchDrainLegacy(config, runIdToDrain);
-            }
-        } catch (Exception ex) {
-            log.warn("Root trigger tick failed for target '{}': {}", config.targetId(), ex.getMessage(), ex);
-        }
-    }
-
-    private void tickRootStage15(GraphConfig config) {
+    private void tickRoot(GraphConfig config) {
         List<GraphConfig.NodeSpec> roots = config.rootNodes();
         if (roots.isEmpty()) {
             return;
@@ -285,7 +261,7 @@ public class GraphTraversalService {
             lock.lock();
             try {
                 String candidateRunId = UuidV7.randomUuidString();
-                FsmStatePort.StartRunResult startRes = fsmStatePort.tryStartRunV2(
+                FsmStatePort.StartRunResult startRes = fsmStatePort.tryStartRun(
                         config.targetId(),
                         candidateRunId,
                         now,
@@ -363,7 +339,7 @@ public class GraphTraversalService {
                         if (!fsmStatePort.isRunQueueEmpty(config.targetId(), existingRunId, allNodeIds)) {
                             runIdToDispatch = existingRunId;
                         } else {
-                            fsmStatePort.completeIfIdleV2(config.targetId(), existingRunId, allNodeIds, now, stateTtl);
+                            fsmStatePort.completeIfIdle(config.targetId(), existingRunId, allNodeIds, now, stateTtl);
                         }
                     }
                 }
@@ -372,10 +348,10 @@ public class GraphTraversalService {
             }
 
             if (runIdToDispatch != null) {
-                dispatchStage15Slots(config, runIdToDispatch);
+                dispatchSlots(config, runIdToDispatch);
             }
         } catch (Exception ex) {
-            log.warn("Stage 1.5 root trigger tick failed for target '{}': {}", config.targetId(), ex.getMessage(), ex);
+            log.warn("Root trigger tick failed for target '{}': {}", config.targetId(), ex.getMessage(), ex);
         }
     }
 
@@ -392,69 +368,10 @@ public class GraphTraversalService {
         if (configOpt.isEmpty() || configOpt.get().targetStatus() != TargetStatus.ACTIVE) {
             return;
         }
-        GraphConfig config = configOpt.get();
-        if (config.hasStage15Features()) {
-            onParsedDataStage15(config, event);
-        } else {
-            onParsedDataLegacy(config, event);
-        }
+        onParsedDataInternal(configOpt.get(), event);
     }
 
-    private void onParsedDataLegacy(GraphConfig config, ParsedDataEvent event) {
-        Duration runTtl = effectiveRunTtl(config);
-        Duration stateTtl = effectiveStateTtl(config);
-        String runIdToDrain = null;
-        ReentrantLock lock = lockFor(config.targetId());
-        lock.lock();
-        try {
-            Optional<FsmStatePort.FsmSnapshot> stateOpt = fsmStatePort.getFsmState(config.targetId());
-            if (stateOpt.isEmpty() || stateOpt.get().status() != FsmStatePort.RunStatus.IN_PROGRESS) {
-                return;
-            }
-            FsmStatePort.FsmSnapshot state = stateOpt.get();
-            String runId = state.runId();
-
-            if (!fsmStatePort.consumeTrace(config.targetId(), runId, event.traceId(), event.nodeId())) {
-                return;
-            }
-
-            fsmStatePort.setNodeColor(config.targetId(), runId, event.nodeId(), NodeColor.BLACK, runTtl);
-
-            Map<String, Object> transitionData = event.transitionData() != null ? event.transitionData() : Map.of();
-            Map<String, Object> mergedContext = new LinkedHashMap<>(state.context());
-            mergedContext.putAll(transitionData);
-
-            long nextTimeout = System.currentTimeMillis() + config.runTimeoutMs();
-            if (!fsmStatePort.updateContext(config.targetId(), runId, mergedContext, nextTimeout, stateTtl)) {
-                return;
-            }
-
-            boolean enqueuedAny = false;
-            for (GraphConfig.TransitionRule rule : config.outgoingFrom(event.nodeId())) {
-                if (!rule.matches(transitionData)) {
-                    continue;
-                }
-                NodeColor targetColor = fsmStatePort.getNodeColor(config.targetId(), runId, rule.to());
-                if (targetColor == NodeColor.WHITE || (targetColor == NodeColor.BLACK && rule.allowRevisit())) {
-                    fsmStatePort.enqueueNode(config.targetId(), runId, rule.to(), rule.priority(), runTtl);
-                    enqueuedAny = true;
-                }
-            }
-
-            if (enqueuedAny || !fsmStatePort.isQueueEmpty(config.targetId(), runId)) {
-                runIdToDrain = runId;
-            } else {
-                fsmStatePort.completeIfIdle(config.targetId(), runId, System.currentTimeMillis(), stateTtl);
-            }
-        } finally {
-            lock.unlock();
-        }
-        if (runIdToDrain != null) {
-            dispatchDrainLegacy(config, runIdToDrain);
-        }
-    }
-
-    private void onParsedDataStage15(GraphConfig config, ParsedDataEvent event) {
+    private void onParsedDataInternal(GraphConfig config, ParsedDataEvent event) {
         Duration runTtl = effectiveRunTtl(config);
         Duration stateTtl = effectiveStateTtl(config);
         List<String> allNodeIds = List.copyOf(config.nodes().keySet());
@@ -469,139 +386,144 @@ public class GraphTraversalService {
             return;
         }
 
-        // Strict atomic ZREM == 1 gate eliminates double-decrement on late/eager-released events
-        Optional<TraversalTask> taskOpt = fsmStatePort.releaseInflightTask(
-                targetId, runId, event.traceId(), event.nodeId(), true, true, runTtl
+        // Keep task in fsm:inflight (extended deadline) until post-parse guards, navigator, and enqueue complete,
+        // preventing tickRoot / idle workers from prematurely transitioning the run to COMPLETED.
+        long processingDeadlineMs = System.currentTimeMillis() + config.taskTimeoutMs();
+        Optional<TraversalTask> taskOpt = fsmStatePort.claimParsedTask(
+                targetId, runId, event.traceId(), event.nodeId(), processingDeadlineMs, runTtl
         );
         if (taskOpt.isEmpty()) {
             return;
         }
         TraversalTask task = taskOpt.get();
-        GraphConfig.NodeSpec node = config.nodes().get(task.nodeId());
-        if (node == null) {
-            fsmStatePort.completeIfIdleV2(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
-            return;
-        }
-
-        Map<String, Object> transitionData = event.transitionData() != null ? event.transitionData() : Map.of();
-        Map<String, Object> shared = fsmStatePort.getSharedContext(targetId, runId);
-        URI currentUri = safeResolveTaskUri(node, task, shared).orElse(null);
-        Map<String, Object> meta = buildMetaMap(task, currentUri, 200);
-        ConditionContext condCtx = new ConditionContext(transitionData, task.frameContext(), shared, Map.of(), meta);
-
-        // POST_PARSE VisitGuards
-        List<VisitGuardSpec> allGuards = combinedGuards(config, node);
-        VertexCandidate postCandidate = new VertexCandidate(
-                targetId, runId, task.nodeId(), task.parentNodeId(), task.depth(),
-                node.method(), currentUri, node.headers(), task.frameContext(), shared, transitionData, null
-        );
-        VisitDecision postGuardDecision = guardEvaluator.evaluateAll(
-                allGuards, VisitGuardEvaluator.Stage.POST_PARSE, postCandidate, config.rootOrigins()
-        );
-        if (postGuardDecision.action() == VisitDecision.Action.ABORT_RUN) {
-            abortRun(config, runId, postGuardDecision.reasonCode());
-            return;
-        }
-        if (postGuardDecision.action() == VisitDecision.Action.SKIP) {
-            recordGuardSkipped(targetId, task.nodeId(), "post_parse", postGuardDecision.reasonCode());
-            fsmStatePort.completeIfIdleV2(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
-            dispatchStage15Slots(config, runId);
-            return;
-        }
-
-        // TerminalRule & pruneWhen
-        boolean terminal = task.knownTerminal()
-                || config.isStructurallyTerminal(task.nodeId())
-                || task.depth() >= config.bounds().maxDepth()
-                || terminalEvaluator.isPostParseTerminal(config.terminalRules(), currentUri, condCtx);
-        if (terminal) {
-            fsmStatePort.completeIfIdleV2(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
-            dispatchStage15Slots(config, runId);
-            return;
-        }
-        if (node.pruneWhen() != null && ConditionEvaluator.evaluate(node.pruneWhen(), condCtx)) {
-            recordPruningMetric(targetId, task.nodeId(), "PRUNE_SUBTREE");
-            fsmStatePort.completeIfIdleV2(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
-            dispatchStage15Slots(config, runId);
-            return;
-        }
-
-        // Collect commands from Layer 1 combinators and/or Layer 2 GraalJS navigator
-        List<TraversalCommand> rawCommands = new ArrayList<>();
-        NavigatorSpec effectiveNav = config.effectiveNavigator(task.nodeId());
-        if (effectiveNav == null || effectiveNav.mode() == NavigatorMode.APPEND) {
-            rawCommands.addAll(combinatorEngine.evaluateCombinators(
-                    config, task.nodeId(), task.frameContext(), shared, transitionData, meta
-            ));
-        }
-        if (effectiveNav != null) {
-            FsmStatePort.RunStats stats = fsmStatePort.getRunStats(targetId, runId, task.nodeId(), allNodeIds);
-            Map<String, Object> navCtx = new LinkedHashMap<>();
-            navCtx.put("targetId", targetId);
-            navCtx.put("runId", runId);
-            navCtx.put("taskId", task.taskId());
-            navCtx.put("parentTaskId", task.parentTaskId());
-            navCtx.put("nodeId", task.nodeId());
-            navCtx.put("url", currentUri != null ? currentUri.toString() : "");
-            navCtx.put("depth", task.depth());
-            navCtx.put("attempt", task.attempt());
-            navCtx.put("frame", task.frameContext());
-            navCtx.put("shared", shared);
-            navCtx.put("transitionData", transitionData);
-            navCtx.put("stats", Map.of(
-                    "taskCount", stats.taskCount(),
-                    "nodeVisits", stats.nodeVisits(),
-                    "queueSize", stats.queueSize(),
-                    "inFlightCount", stats.inFlightCount()
-            ));
-            GraalJsNavigatorRunner.NavigatorResult navRes = navigatorRunner.navigate(effectiveNav.scriptBody(), navCtx);
-            if (isRunAborted(targetId, runId)) {
+        boolean runFinished = false;
+        try {
+            GraphConfig.NodeSpec node = config.nodes().get(task.nodeId());
+            if (node == null) {
                 return;
             }
-            if (navRes.success()) {
-                rawCommands.addAll(navRes.commands());
-            } else {
-                log.warn("Navigator JS failed ({}) for target '{}' node '{}': {}",
-                        navRes.errorReason(), targetId, task.nodeId(), navRes.errorMessage());
-            }
-        }
 
-        CombinatorEngine.ReducedCommands reduced = combinatorEngine.reduce(rawCommands);
-        if (reduced.abortRun() != null) {
-            abortRun(config, runId, VisitDecision.ReasonCode.CUSTOM_JS);
-            return;
-        }
-        for (TraversalCommand.SetSharedCommand setShared : reduced.sharedUpdates()) {
-            fsmStatePort.putShared(targetId, runId, setShared.key(), setShared.value(), runTtl);
-        }
-        if (reduced.completeRun() != null) {
-            fsmStatePort.finishRun(targetId, runId, FsmStatePort.RunStatus.COMPLETED, allNodeIds, System.currentTimeMillis(), stateTtl);
-            return;
-        }
-        for (TraversalCommand.PruneFrontierCommand pf : reduced.pruneFrontiers()) {
-            int pruned = fsmStatePort.pruneFrontier(
-                    targetId, runId, task.parentTaskId(), pf.siblingsOnly(), pf.nodeId(), pf.minDepth(),
-                    allNodeIds, System.currentTimeMillis(), stateTtl
+            Map<String, Object> transitionData = event.transitionData() != null ? event.transitionData() : Map.of();
+            Map<String, Object> shared = fsmStatePort.getSharedContext(targetId, runId);
+            URI currentUri = safeResolveTaskUri(node, task, shared).orElse(null);
+            Map<String, Object> meta = buildMetaMap(task, currentUri, 200);
+            ConditionContext condCtx = new ConditionContext(transitionData, task.frameContext(), shared, Map.of(), meta);
+
+            // POST_PARSE VisitGuards
+            List<VisitGuardSpec> allGuards = combinedGuards(config, node);
+            VertexCandidate postCandidate = new VertexCandidate(
+                    targetId, runId, task.nodeId(), task.parentNodeId(), task.depth(),
+                    node.method(), currentUri, node.headers(), task.frameContext(), shared, transitionData, null
             );
-            if (pruned > 0) {
-                recordPruningMetric(targetId, task.nodeId(), "PRUNE_FRONTIER");
+            VisitDecision postGuardDecision = guardEvaluator.evaluateAll(
+                    allGuards, VisitGuardEvaluator.Stage.POST_PARSE, postCandidate, config.rootOrigins()
+            );
+            if (postGuardDecision.action() == VisitDecision.Action.ABORT_RUN) {
+                runFinished = true;
+                abortRun(config, runId, postGuardDecision.reasonCode());
+                return;
             }
-        }
-        if (reduced.markTerminal() != null || reduced.pruneSubtree() != null) {
-            fsmStatePort.completeIfIdleV2(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
-            dispatchStage15Slots(config, runId);
-            return;
-        }
+            if (postGuardDecision.action() == VisitDecision.Action.SKIP) {
+                recordGuardSkipped(targetId, task.nodeId(), "post_parse", postGuardDecision.reasonCode());
+                return;
+            }
 
-        Map<String, Object> updatedShared = reduced.sharedUpdates().isEmpty()
-                ? shared
-                : fsmStatePort.getSharedContext(targetId, runId);
-        enqueueExpansions(config, runId, task, currentUri, transitionData, updatedShared, reduced.expansions(), runTtl);
+            // TerminalRule & pruneWhen
+            boolean terminal = task.knownTerminal()
+                    || config.isStructurallyTerminal(task.nodeId())
+                    || task.depth() >= config.bounds().maxDepth()
+                    || terminalEvaluator.isPostParseTerminal(config.terminalRules(), currentUri, condCtx);
+            if (terminal) {
+                return;
+            }
+            if (node.pruneWhen() != null && ConditionEvaluator.evaluate(node.pruneWhen(), condCtx)) {
+                recordPruningMetric(targetId, task.nodeId(), "PRUNE_SUBTREE");
+                return;
+            }
 
-        if (!fsmStatePort.isRunQueueEmpty(targetId, runId, allNodeIds)) {
-            dispatchStage15Slots(config, runId);
-        } else {
-            fsmStatePort.completeIfIdleV2(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
+            // Collect commands from Layer 1 combinators (incl. desugared transitions) and/or Layer 2 GraalJS navigator
+            List<TraversalCommand> rawCommands = new ArrayList<>();
+            NavigatorSpec effectiveNav = config.effectiveNavigator(task.nodeId());
+            if (effectiveNav == null || effectiveNav.mode() == NavigatorMode.APPEND) {
+                rawCommands.addAll(combinatorEngine.evaluateCombinators(
+                        config, task.nodeId(), task.frameContext(), shared, transitionData, meta
+                ));
+            }
+            if (effectiveNav != null) {
+                FsmStatePort.RunStats stats = fsmStatePort.getRunStats(targetId, runId, task.nodeId(), allNodeIds);
+                Map<String, Object> navCtx = new LinkedHashMap<>();
+                navCtx.put("targetId", targetId);
+                navCtx.put("runId", runId);
+                navCtx.put("taskId", task.taskId());
+                navCtx.put("parentTaskId", task.parentTaskId());
+                navCtx.put("nodeId", task.nodeId());
+                navCtx.put("url", currentUri != null ? currentUri.toString() : "");
+                navCtx.put("depth", task.depth());
+                navCtx.put("attempt", task.attempt());
+                navCtx.put("frame", task.frameContext());
+                navCtx.put("shared", shared);
+                navCtx.put("transitionData", transitionData);
+                navCtx.put("stats", Map.of(
+                        "taskCount", stats.taskCount(),
+                        "nodeVisits", stats.nodeVisits(),
+                        "queueSize", stats.queueSize(),
+                        "inFlightCount", stats.inFlightCount()
+                ));
+                GraalJsNavigatorRunner.NavigatorResult navRes = navigatorRunner.navigate(effectiveNav.scriptBody(), navCtx);
+                if (isRunAborted(targetId, runId)) {
+                    runFinished = true;
+                    return;
+                }
+                if (navRes.success()) {
+                    rawCommands.addAll(navRes.commands());
+                } else {
+                    log.warn("Navigator JS failed ({}) for target '{}' node '{}': {}",
+                            navRes.errorReason(), targetId, task.nodeId(), navRes.errorMessage());
+                }
+            }
+
+            CombinatorEngine.ReducedCommands reduced = combinatorEngine.reduce(rawCommands);
+            if (reduced.abortRun() != null) {
+                runFinished = true;
+                abortRun(config, runId, VisitDecision.ReasonCode.CUSTOM_JS);
+                return;
+            }
+            for (TraversalCommand.SetSharedCommand setShared : reduced.sharedUpdates()) {
+                fsmStatePort.putShared(targetId, runId, setShared.key(), setShared.value(), runTtl);
+            }
+            if (reduced.completeRun() != null) {
+                runFinished = true;
+                fsmStatePort.finishRun(targetId, runId, FsmStatePort.RunStatus.COMPLETED, allNodeIds, System.currentTimeMillis(), stateTtl);
+                return;
+            }
+            for (TraversalCommand.PruneFrontierCommand pf : reduced.pruneFrontiers()) {
+                int pruned = fsmStatePort.pruneFrontier(
+                        targetId, runId, task.parentTaskId(), pf.siblingsOnly(), pf.nodeId(), pf.minDepth(),
+                        allNodeIds, System.currentTimeMillis(), stateTtl
+                );
+                if (pruned > 0) {
+                    recordPruningMetric(targetId, task.nodeId(), "PRUNE_FRONTIER");
+                }
+            }
+            if (reduced.markTerminal() != null || reduced.pruneSubtree() != null) {
+                return;
+            }
+
+            Map<String, Object> updatedShared = reduced.sharedUpdates().isEmpty()
+                    ? shared
+                    : fsmStatePort.getSharedContext(targetId, runId);
+            enqueueExpansions(config, runId, task, currentUri, transitionData, updatedShared, reduced.expansions(), runTtl);
+        } finally {
+            if (!runFinished) {
+                fsmStatePort.releaseInflightTask(targetId, runId, task.taskId(), task.nodeId(), true, true, runTtl);
+                if (!isRunAborted(targetId, runId)) {
+                    if (!fsmStatePort.isRunQueueEmpty(targetId, runId, allNodeIds)) {
+                        dispatchSlots(config, runId);
+                    } else {
+                        fsmStatePort.completeIfIdle(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
+                    }
+                }
+            }
         }
     }
 
@@ -625,8 +547,8 @@ public class GraphTraversalService {
         for (TraversalCommand cmd : expansions) {
             switch (cmd) {
                 case TraversalCommand.EnqueueCommand enq ->
-                        enqueueSingleChild(config, runId, parentTask, parentUri, transitionData, shared,
-                                enq.nodeId(), enq.framePatch(), enq.priority(), enq.allowRevisit(), nextDepth, runTtl);
+                    enqueueSingleChild(config, runId, parentTask, parentUri, transitionData, shared,
+                            enq.nodeId(), enq.framePatch(), enq.priority(), enq.allowRevisit(), nextDepth, runTtl);
                 case TraversalCommand.PaginateCommand pag -> {
                     String hopKey = "_page_hop:" + pag.nodeId();
                     Map<String, Object> patch = new LinkedHashMap<>(pag.framePatch());
@@ -738,7 +660,7 @@ public class GraphTraversalService {
         fsmStatePort.enqueueTask(config.targetId(), child, config.frontierMode(), config.bounds().maxTasksPerRun(), runTtl);
     }
 
-    private void dispatchStage15Slots(GraphConfig config, String runId) {
+    private void dispatchSlots(GraphConfig config, String runId) {
         String runKey = config.targetId() + ":" + runId;
         if (isRunAborted(config.targetId(), runId)) {
             return;
@@ -756,19 +678,20 @@ public class GraphTraversalService {
             }
             try {
                 drainExecutor.execute(() -> {
+                    boolean madeProgress = false;
                     try {
-                        runStage15WorkerLoop(config.targetId(), runId);
+                        madeProgress = runWorkerLoop(config.targetId(), runId);
                     } finally {
                         int remaining = workers.decrementAndGet();
                         if (remaining == 0 && !isRunAborted(config.targetId(), runId)) {
                             GraphConfig latest = graphCache.get(config.targetId()).orElse(null);
-                            if (latest != null && latest.targetStatus() == TargetStatus.ACTIVE) {
+                            if (madeProgress && latest != null && latest.targetStatus() == TargetStatus.ACTIVE) {
                                 Optional<FsmStatePort.FsmSnapshot> snap = fsmStatePort.getFsmState(config.targetId());
                                 if (snap.isPresent()
                                         && runId.equals(snap.get().runId())
                                         && snap.get().status() == FsmStatePort.RunStatus.IN_PROGRESS
                                         && !fsmStatePort.isRunQueueEmpty(config.targetId(), runId, List.copyOf(latest.nodes().keySet()))) {
-                                    dispatchStage15Slots(latest, runId);
+                                    dispatchSlots(latest, runId);
                                 } else {
                                     activeWorkersByRun.remove(runKey, workers);
                                 }
@@ -788,14 +711,15 @@ public class GraphTraversalService {
         }
     }
 
-    private void runStage15WorkerLoop(String targetId, String runId) {
+    private boolean runWorkerLoop(String targetId, String runId) {
+        boolean madeProgress = false;
         while (true) {
             Optional<GraphConfig> configOpt = graphCache.get(targetId);
             if (configOpt.isEmpty() || configOpt.get().targetStatus() != TargetStatus.ACTIVE) {
-                return;
+                return madeProgress;
             }
             if (isRunAborted(targetId, runId)) {
-                return;
+                return madeProgress;
             }
             GraphConfig config = configOpt.get();
             List<String> allNodeIds = List.copyOf(config.nodes().keySet());
@@ -816,14 +740,15 @@ public class GraphTraversalService {
                     targetId, runId, allNodeIds, nodeConc, config.maxConcurrency(), nodeMaxVisits, deadlineMs, runTtl
             );
             if (claimedOpt.isEmpty()) {
-                fsmStatePort.completeIfIdleV2(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
-                return;
+                fsmStatePort.completeIfIdle(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
+                return madeProgress;
             }
-            executeStage15Task(config, runId, claimedOpt.get(), allNodeIds, runTtl, stateTtl);
+            madeProgress = true;
+            executeTask(config, runId, claimedOpt.get(), allNodeIds, runTtl, stateTtl);
         }
     }
 
-    private void executeStage15Task(
+    private void executeTask(
             GraphConfig config,
             String runId,
             TraversalTask task,
@@ -954,10 +879,10 @@ public class GraphTraversalService {
 
         if (!dispatchedToParser) {
             fsmStatePort.releaseInflightTask(targetId, runId, task.taskId(), task.nodeId(), true, true, runTtl);
-            fsmStatePort.completeIfIdleV2(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
+            fsmStatePort.completeIfIdle(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
         } else if (node.eagerSlotRelease() && (task.knownTerminal() || node.terminal())) {
             fsmStatePort.releaseInflightTask(targetId, runId, task.taskId(), task.nodeId(), true, true, runTtl);
-            fsmStatePort.completeIfIdleV2(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
+            fsmStatePort.completeIfIdle(targetId, runId, allNodeIds, System.currentTimeMillis(), stateTtl);
         }
     }
 
@@ -1003,107 +928,6 @@ public class GraphTraversalService {
                 .increment();
     }
 
-    // ==================== Stage 1 Legacy Drain (100% preserved) ====================
-
-    private void dispatchDrainLegacy(GraphConfig config, String runId) {
-        String drainKey = config.targetId() + ":" + runId;
-        if (!activeDrains.add(drainKey)) {
-            return;
-        }
-        try {
-            drainExecutor.execute(() -> {
-                try {
-                    drainQueue(config, runId);
-                } catch (Exception ex) {
-                    log.warn("Unexpected error while draining queue for target '{}' run '{}': {}",
-                            config.targetId(), runId, ex.getMessage(), ex);
-                } finally {
-                    activeDrains.remove(drainKey);
-                    try {
-                        GraphConfig latestConfig = graphCache.get(config.targetId()).orElse(null);
-                        if (latestConfig != null && latestConfig.targetStatus() == TargetStatus.ACTIVE) {
-                            Optional<FsmStatePort.FsmSnapshot> stateOpt = fsmStatePort.getFsmState(config.targetId());
-                            if (stateOpt.isPresent()
-                                    && runId.equals(stateOpt.get().runId())
-                                    && stateOpt.get().status() == FsmStatePort.RunStatus.IN_PROGRESS
-                                    && !fsmStatePort.isQueueEmpty(config.targetId(), runId)) {
-                                dispatchDrainLegacy(latestConfig, runId);
-                            }
-                        }
-                    } catch (Exception ex) {
-                        log.warn("Failed to re-check drain queue for target '{}' run '{}': {}",
-                                config.targetId(), runId, ex.getMessage(), ex);
-                    }
-                }
-            });
-        } catch (RuntimeException | Error ex) {
-            activeDrains.remove(drainKey);
-            throw ex;
-        }
-    }
-
-    public void drainQueue(GraphConfig initialConfig, String runId) {
-        while (true) {
-            Optional<GraphConfig> currentOpt = graphCache.get(initialConfig.targetId());
-            if (currentOpt.isEmpty() || currentOpt.get().targetStatus() != TargetStatus.ACTIVE) {
-                return;
-            }
-            GraphConfig config = currentOpt.get();
-            Duration runTtl = effectiveRunTtl(config);
-            Duration stateTtl = effectiveStateTtl(config);
-
-            String traceId = UuidV7.randomUuidString();
-            Optional<FsmStatePort.ClaimedNode> claimedOpt = fsmStatePort.claimNextNode(
-                    config.targetId(),
-                    runId,
-                    traceId,
-                    config.revisitAllowedNodeIds(),
-                    runTtl
-            );
-            if (claimedOpt.isEmpty()) {
-                fsmStatePort.completeIfIdle(config.targetId(), runId, System.currentTimeMillis(), stateTtl);
-                return;
-            }
-
-            FsmStatePort.ClaimedNode claimed = claimedOpt.get();
-            String nextNodeId = claimed.nodeId();
-            boolean dispatchedToParser = false;
-            try {
-                GraphConfig.NodeSpec node = config.nodes().get(nextNodeId);
-                if (node == null) {
-                    log.warn("Skipping unknown node '{}' in target '{}' run '{}'",
-                            nextNodeId, config.targetId(), runId);
-                } else {
-                    String resolvedUrl = UrlTemplateRenderer.render(node.url(), claimed.context());
-                    FetchRequest request = new FetchRequest(
-                            config.targetId(),
-                            node.id(),
-                            traceId,
-                            resolvedUrl,
-                            node.method(),
-                            node.headers(),
-                            node.timeoutMs()
-                    );
-                    FetchResponse response = httpClientPort.execute(request);
-                    ResponseClassifierPort.ClassificationOutcome outcome = responseClassifierPort.classifyAndHandle(
-                            request,
-                            response,
-                            config.dedupEnabled(),
-                            config.compressionType()
-                    );
-                    dispatchedToParser = outcome.dispatchedToParser();
-                }
-            } catch (Exception ex) {
-                log.warn("Fetch or classification failed for target '{}' node '{}' run '{}': {}",
-                        config.targetId(), nextNodeId, runId, ex.getMessage(), ex);
-            }
-
-            if (!dispatchedToParser) {
-                markNodeFinished(config.targetId(), runId, nextNodeId, traceId, runTtl, stateTtl);
-            }
-        }
-    }
-
     @PreDestroy
     public void shutdown() {
         if (ownedExecutor != null) {
@@ -1127,9 +951,15 @@ public class GraphTraversalService {
             Map<String, Object> frame
     ) {
         Map<String, Object> merged = new LinkedHashMap<>();
-        if (defaults != null) merged.putAll(defaults);
-        if (shared != null) merged.putAll(shared);
-        if (frame != null) merged.putAll(frame);
+        if (defaults != null) {
+            merged.putAll(defaults);
+        }
+        if (shared != null) {
+            merged.putAll(shared);
+        }
+        if (frame != null) {
+            merged.putAll(frame);
+        }
         return merged;
     }
 
@@ -1183,19 +1013,6 @@ public class GraphTraversalService {
     private Duration effectiveStateTtl(GraphConfig config) {
         long minForIntervalSeconds = Math.max(1L, (config.defaultIntervalMs() * 2L + 999L) / 1_000L) + 60L;
         return Duration.ofSeconds(Math.max(effectiveRunTtl(config).toSeconds(), minForIntervalSeconds));
-    }
-
-    private void markNodeFinished(
-            String targetId,
-            String runId,
-            String nodeId,
-            String traceId,
-            Duration runTtl,
-            Duration stateTtl
-    ) {
-        fsmStatePort.setNodeColor(targetId, runId, nodeId, NodeColor.BLACK, runTtl);
-        fsmStatePort.consumeTrace(targetId, runId, traceId, nodeId);
-        fsmStatePort.completeIfIdle(targetId, runId, System.currentTimeMillis(), stateTtl);
     }
 
     private static void requireKeySegment(String value, String fieldName) {

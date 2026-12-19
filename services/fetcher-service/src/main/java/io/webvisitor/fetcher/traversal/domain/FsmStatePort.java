@@ -7,77 +7,29 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 
 public interface FsmStatePort {
 
-    boolean tryStartRun(
-            String targetId,
-            String runId,
-            Map<String, Object> context,
-            long nowMs,
-            long intervalMs,
-            long timeoutAtMs,
-            Duration ttl
-    );
-
-    Optional<FsmSnapshot> getFsmState(String targetId);
-
-    boolean updateContext(String targetId, String runId, Map<String, Object> context, long timeoutAtMs, Duration ttl);
-
-    void markRunCompleted(String targetId, String runId, Duration ttl);
-
-    Optional<ClaimedNode> claimNextNode(
-            String targetId,
-            String runId,
-            String traceId,
-            Set<String> revisitAllowedNodeIds,
-            Duration ttl
-    );
-
-    boolean completeIfIdle(String targetId, String runId, long nowMs, Duration ttl);
-
-    void setNodeColor(String targetId, String runId, String nodeId, NodeColor color, Duration ttl);
-
-    NodeColor getNodeColor(String targetId, String runId, String nodeId);
-
-    boolean hasActiveGrayNodes(String targetId, String runId);
-
-    void enqueueNode(String targetId, String runId, String nodeId, double priority, Duration ttl);
-
-    Optional<String> popHighestPriorityNode(String targetId, String runId);
-
-    boolean isQueueEmpty(String targetId, String runId);
-
-    void registerTrace(String targetId, String runId, String traceId, String nodeId, Duration ttl);
-
-    boolean consumeTrace(String targetId, String runId, String traceId, String nodeId);
-
-    // ==================== Stage 1.5 Stackframe & Concurrency Operations ====================
-
-    default StartRunResult tryStartRunV2(
+    StartRunResult tryStartRun(
             String targetId,
             String runId,
             long nowMs,
             long intervalMs,
             long timeoutAtMs,
             Duration stateTtl
-    ) {
-        boolean started = tryStartRun(targetId, runId, Map.of(), nowMs, intervalMs, timeoutAtMs, stateTtl);
-        return new StartRunResult(started, null);
-    }
+    );
 
-    default boolean enqueueTask(
+    Optional<FsmSnapshot> getFsmState(String targetId);
+
+    boolean enqueueTask(
             String targetId,
             TraversalTask task,
             FrontierMode frontierMode,
             int maxTasksPerRun,
             Duration runTtl
-    ) {
-        throw new UnsupportedOperationException("enqueueTask not implemented");
-    }
+    );
 
-    default Optional<TraversalTask> claimNextTask(
+    Optional<TraversalTask> claimNextTask(
             String targetId,
             String runId,
             List<String> nodeIds,
@@ -86,11 +38,18 @@ public interface FsmStatePort {
             Map<String, Integer> nodeMaxVisits,
             long deadlineEpochMs,
             Duration runTtl
-    ) {
-        throw new UnsupportedOperationException("claimNextTask not implemented");
-    }
+    );
 
-    default Optional<TraversalTask> releaseInflightTask(
+    Optional<TraversalTask> claimParsedTask(
+            String targetId,
+            String runId,
+            String taskId,
+            String nodeId,
+            long processingDeadlineMs,
+            Duration runTtl
+    );
+
+    Optional<TraversalTask> releaseInflightTask(
             String targetId,
             String runId,
             String taskId,
@@ -98,43 +57,33 @@ public interface FsmStatePort {
             boolean markVisitedBlack,
             boolean deleteTask,
             Duration runTtl
-    ) {
-        throw new UnsupportedOperationException("releaseInflightTask not implemented");
-    }
+    );
 
-    default List<String> reapTimedOutTasks(
+    List<String> reapTimedOutTasks(
             String targetId,
             String runId,
             long nowMs,
             int maxBatch,
             Duration runTtl
-    ) {
-        return List.of();
-    }
+    );
 
-    default boolean putShared(
+    boolean putShared(
             String targetId,
             String runId,
             String key,
             Object value,
             Duration runTtl
-    ) {
-        return false;
-    }
+    );
 
-    default Map<String, Object> getSharedContext(String targetId, String runId) {
-        return Map.of();
-    }
+    Map<String, Object> getSharedContext(String targetId, String runId);
 
-    default Optional<TraversalTask> getTask(String targetId, String runId, String taskId) {
-        return Optional.empty();
-    }
+    Optional<TraversalTask> getTask(String targetId, String runId, String taskId);
 
-    default RunStats getRunStats(String targetId, String runId, String nodeId, List<String> allNodeIds) {
-        return new RunStats(0, 0, 0, 0);
-    }
+    NodeColor getNodeColor(String targetId, String runId, String nodeId);
 
-    default int pruneFrontier(
+    RunStats getRunStats(String targetId, String runId, String nodeId, List<String> allNodeIds);
+
+    int pruneFrontier(
             String targetId,
             String runId,
             String parentTaskId,
@@ -144,46 +93,33 @@ public interface FsmStatePort {
             List<String> allNodeIds,
             long nowMs,
             Duration statusTtl
-    ) {
-        return 0;
-    }
+    );
 
-    default boolean isRunQueueEmpty(String targetId, String runId, List<String> allNodeIds) {
-        return isQueueEmpty(targetId, runId);
-    }
+    boolean isRunQueueEmpty(String targetId, String runId, List<String> allNodeIds);
 
-    default boolean completeIfIdleV2(
+    boolean completeIfIdle(
             String targetId,
             String runId,
             List<String> allNodeIds,
             long nowMs,
             Duration statusTtl
-    ) {
-        return completeIfIdle(targetId, runId, nowMs, statusTtl);
-    }
+    );
 
-    default boolean finishRun(
+    boolean finishRun(
             String targetId,
             String runId,
             RunStatus finalStatus,
             List<String> allNodeIds,
             long nowMs,
             Duration statusTtl
-    ) {
-        return false;
-    }
+    );
 
-    default void cleanupRunKeys(String targetId, String runId, List<String> allNodeIds) {
-        // optional cleanup
-    }
+    void cleanupRunKeys(String targetId, String runId, List<String> allNodeIds);
 
     enum RunStatus {
         IN_PROGRESS,
         COMPLETED,
         ABORTED
-    }
-
-    record ClaimedNode(String nodeId, Map<String, Object> context) {
     }
 
     record StartRunResult(boolean started, String supersededRunId) {
@@ -195,7 +131,6 @@ public interface FsmStatePort {
     record FsmSnapshot(
             String runId,
             RunStatus status,
-            Map<String, Object> context,
             long lastTransitionAtMs,
             long timeoutAtMs
     ) {

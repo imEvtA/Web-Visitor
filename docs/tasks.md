@@ -64,7 +64,7 @@
 
 ## Фаза 6: Наблюдаемость и сквозная приёмка (Definition of Done)
 - [x] **6.1.** Настроить `Prometheus` scrape configs для всех 3 сервисов и базовый дашборд в `Grafana` (latency, RPS, ошибки VM, валидация, DLQ, память JVM)
-- [x] **6.2.** Подготовить полный стек `docker-compose.yml` и автоматизированный скрипт прогона **7 сценариев приёмки** (`deploy/e2e/verify-stage1.sh`) из [mvp.md](mvp.md) против `mock-target-server` *(готов к запуску на живом стеке без перехвата Docker-портов со стороны VPN)*
+- [x] **6.2.** Подготовить полный стек `docker-compose.yml` и автоматизированный скрипт прогона **сценариев приёмки** (`deploy/e2e/verify-e2e.sh`, Stage 1 + Stage 1.5) против `mock-target-server` *(поддерживает автоматическое переключение между host localhost и внутренней сетью Docker Compose)*
 - [x] **6.3.** Провести ревью метрик, утечек памяти (ограничение `sourceCache` в `GraalJS`, `@PreDestroy` закрытие `HttpClient`) и зафиксировать завершение Stage 1
 
 ---

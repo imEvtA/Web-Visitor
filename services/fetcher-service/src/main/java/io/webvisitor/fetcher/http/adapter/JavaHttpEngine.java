@@ -1,14 +1,5 @@
 package io.webvisitor.fetcher.http.adapter;
 
-import io.webvisitor.fetcher.http.domain.FetchRequest;
-import io.webvisitor.fetcher.http.domain.FetchResponse;
-import io.webvisitor.fetcher.http.domain.HttpClientPort;
-import io.webvisitor.traversal.guard.VisitDecision;
-import jakarta.annotation.PreDestroy;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
-
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -38,10 +29,21 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import io.webvisitor.fetcher.http.domain.FetchRequest;
+import io.webvisitor.fetcher.http.domain.FetchResponse;
+import io.webvisitor.fetcher.http.domain.HttpClientPort;
+import io.webvisitor.traversal.guard.VisitDecision;
+import jakarta.annotation.PreDestroy;
+
 /**
- * Stateless HTTP/Network Engine backed by {@link HttpClient} and Java 25 Virtual Threads,
- * with bounded response body reads, global in-flight byte budgeting, connect-time IP-pinned SSRF protection,
- * {@code ON_REDIRECT} and streaming {@code RESPONSE_HEAD} guard hooks, and clean lifecycle shutdown.
+ * Stateless HTTP/Network Engine backed by {@link HttpClient} and Java 25
+ * Virtual Threads, with bounded response body reads, global in-flight byte
+ * budgeting, connect-time IP-pinned SSRF protection, {@code ON_REDIRECT} and
+ * streaming {@code RESPONSE_HEAD} guard hooks, and clean lifecycle shutdown.
  */
 @Component
 public class JavaHttpEngine implements HttpClientPort, AutoCloseable {
@@ -274,7 +276,7 @@ public class JavaHttpEngine implements HttpClientPort, AutoCloseable {
                     "Too many redirects", currentUri, redirectedFromUri, null);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            return new FetchResponse(0, null, new byte[0], elapsedMs(startNanos), "Interrupted");
+            return new FetchResponse(0, null, new byte[0], elapsedMs(startNanos), "Interrupted", null, null, null);
         } catch (UncheckedIOException | CompletionException | ExecutionException | CancellationException | IllegalArgumentException | IOException ex) {
             Throwable root = (ex instanceof ExecutionException
                     || ex instanceof CompletionException
@@ -282,7 +284,7 @@ public class JavaHttpEngine implements HttpClientPort, AutoCloseable {
                     ? ex.getCause()
                     : ex;
             String message = root.getMessage() != null ? root.getMessage() : root.getClass().getSimpleName();
-            return new FetchResponse(0, null, new byte[0], elapsedMs(startNanos), message);
+            return new FetchResponse(0, null, new byte[0], elapsedMs(startNanos), message, null, null, null);
         }
     }
 
@@ -417,12 +419,14 @@ public class JavaHttpEngine implements HttpClientPort, AutoCloseable {
     }
 
     private static final class ResponseTooLargeException extends IOException {
+
         ResponseTooLargeException(String message) {
             super(message);
         }
     }
 
     private static final class ResponseGuardAbortedException extends IOException {
+
         ResponseGuardAbortedException(String message) {
             super(message);
         }

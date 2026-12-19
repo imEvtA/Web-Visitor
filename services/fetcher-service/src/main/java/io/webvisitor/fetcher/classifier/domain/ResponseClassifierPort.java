@@ -12,19 +12,10 @@ public interface ResponseClassifierPort {
             FetchRequest request,
             FetchResponse response,
             boolean dedupEnabled,
-            CompressionType compressionType
-    );
-
-    default ClassificationOutcome classifyAndHandle(
-            FetchRequest request,
-            FetchResponse response,
-            boolean dedupEnabled,
             CompressionType compressionType,
             String requestHash,
             Set<Integer> allowedHttpStatuses
-    ) {
-        return classifyAndHandle(request, response, dedupEnabled, compressionType);
-    }
+    );
 
     record ClassificationOutcome(
             ResponseClassification classification,

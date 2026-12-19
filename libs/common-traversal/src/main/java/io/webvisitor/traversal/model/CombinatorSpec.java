@@ -44,8 +44,21 @@ public sealed interface CombinatorSpec
             Map<String, String> contextMap,
             Map<String, Object> setVars,
             Double priority,
-            boolean allowRevisit
+            boolean allowRevisit,
+            boolean passthroughTransition
     ) implements CombinatorSpec {
+
+        public Next(
+                String from,
+                String to,
+                Condition when,
+                Map<String, String> contextMap,
+                Map<String, Object> setVars,
+                Double priority,
+                boolean allowRevisit
+        ) {
+            this(from, to, when, contextMap, setVars, priority, allowRevisit, false);
+        }
 
         public Next {
             SpecParsers.requireIdentifier(from, "NEXT.from");

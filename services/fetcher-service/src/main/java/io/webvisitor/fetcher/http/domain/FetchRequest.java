@@ -20,18 +20,6 @@ public record FetchRequest(
         Function<ResponseHead, VisitDecision> responseHeadGuard,
         boolean blockPrivateNetworks
 ) {
-    public FetchRequest(
-            String targetId,
-            String nodeId,
-            String traceId,
-            String url,
-            String method,
-            Map<String, String> headers,
-            long timeoutMs
-    ) {
-        this(targetId, nodeId, traceId, url, method, headers, timeoutMs, null, null, null, false);
-    }
-
     public record ResponseHead(int httpStatus, String contentType, long contentLength, URI finalUri, URI redirectedFromUri) {
     }
 }

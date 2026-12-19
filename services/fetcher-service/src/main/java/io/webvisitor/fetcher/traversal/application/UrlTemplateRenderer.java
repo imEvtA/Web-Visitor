@@ -23,11 +23,6 @@ public final class UrlTemplateRenderer {
     private UrlTemplateRenderer() {
     }
 
-    public static String render(String urlTemplate, Map<String, Object> context) {
-        return renderUrl(urlTemplate, context, null, UnresolvedPlaceholderPolicy.EMPTY_STRING)
-                .orElse(null);
-    }
-
     public static Optional<String> renderUrl(
             String urlTemplate,
             Map<String, Object> context,

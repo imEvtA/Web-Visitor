@@ -14,13 +14,4 @@ public record FetchResponse(
         URI redirectedFromUri,
         VisitDecision guardDecision
 ) {
-    public FetchResponse(
-            int statusCode,
-            String contentType,
-            byte[] body,
-            long latencyMs,
-            String networkError
-    ) {
-        this(statusCode, contentType, body, latencyMs, networkError, null, null, null);
-    }
 }

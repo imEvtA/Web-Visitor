@@ -4,6 +4,9 @@ import io.webvisitor.contracts.enums.CompressionType;
 import io.webvisitor.contracts.enums.TargetStatus;
 import io.webvisitor.contracts.events.GraphUpdateEvent;
 import io.webvisitor.fetcher.traversal.application.GraphCache;
+import io.webvisitor.traversal.condition.ConditionContext;
+import io.webvisitor.traversal.condition.ConditionEvaluator;
+import io.webvisitor.traversal.model.CombinatorSpec;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -32,8 +35,10 @@ class GraphConfigTest {
         );
         GraphConfig config = GraphConfig.fromEvent(event, 15_000);
         assertEquals(CompressionType.LZ4, config.compressionType());
-        assertTrue(config.transitions().get(0).matches(Map.of("count", 1.0)));
-        assertFalse(config.transitions().get(0).matches(Map.of("count", 2)));
+        CombinatorSpec.Next desugared = (CombinatorSpec.Next) config.combinators().get(0);
+        assertTrue(desugared.passthroughTransition());
+        assertTrue(ConditionEvaluator.evaluate(desugared.when(), new ConditionContext(Map.of("count", 1.0), Map.of(), Map.of(), Map.of(), Map.of())));
+        assertFalse(ConditionEvaluator.evaluate(desugared.when(), new ConditionContext(Map.of("count", 2), Map.of(), Map.of(), Map.of(), Map.of())));
     }
 
     @Test

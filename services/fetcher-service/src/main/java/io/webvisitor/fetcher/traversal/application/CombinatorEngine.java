@@ -34,22 +34,6 @@ public class CombinatorEngine {
         List<TraversalCommand> commands = new ArrayList<>();
         ConditionContext ctx = new ConditionContext(transitionData, frameContext, sharedContext, Map.of(), meta);
 
-        // Legacy transitions
-        for (GraphConfig.TransitionRule rule : config.outgoingFrom(fromNodeId)) {
-            boolean matches = rule.when() != null
-                    ? ConditionEvaluator.evaluate(rule.when(), ctx)
-                    : rule.matches(transitionData);
-            if (matches) {
-                commands.add(new TraversalCommand.EnqueueCommand(
-                        rule.to(),
-                        transitionData != null ? new LinkedHashMap<>(transitionData) : Map.of(),
-                        rule.priority(),
-                        rule.allowRevisit()
-                ));
-            }
-        }
-
-        // Stage 1.5 combinators
         for (CombinatorSpec comb : config.combinatorsFrom(fromNodeId)) {
             switch (comb) {
                 case CombinatorSpec.Next n -> evaluateNext(n, ctx, frameContext, transitionData, commands);
@@ -116,6 +100,11 @@ public class CombinatorEngine {
             return;
         }
         Map<String, Object> patch = buildEdgePatch(next.contextMap(), next.setVars(), ctx, transition);
+        if (next.passthroughTransition() && transition != null && !transition.isEmpty()) {
+            Map<String, Object> merged = new LinkedHashMap<>(transition);
+            merged.putAll(patch);
+            patch = merged;
+        }
         out.add(new TraversalCommand.EnqueueCommand(next.to(), patch, next.priority(), next.allowRevisit()));
     }
 
